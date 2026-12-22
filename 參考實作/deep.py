@@ -77,7 +77,7 @@ class Deep:
         share = lambda k: self.rate(st, k) / (1 + sum(seen(k)) / max(1, len(self.units(pid, st, k))))    # 採用率除以平均已巡次數，避免贏最多的鏡頭獨占
         order = list(LENS) if first else sorted(LENS, key=lambda k: -share(k))
         for lens in order:
-            us = self.units(pid, st, lens)
+            us = self.units(pid, st, lens); us = dict(sorted(us.items(), key=lambda k: st.get("巡迴", {}).get(f"{lens}:{k[0]}", {}).get("次", 0)))      # 看過最少次的先，否則前面的場景會被一看再看
             for u, ids in us.items():
                 if self.due(pid, st, lens, u, ids, first):
                     if lens == "對標":

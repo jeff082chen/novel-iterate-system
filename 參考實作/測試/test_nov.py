@@ -166,5 +166,11 @@ class T(unittest.TestCase):
         s.tick(12); xs = [p.read_text() for p in (s.w / "系統/執行/呼叫").glob("*/輸入.md")]; s.assertTrue([x for x in xs if "【場景卡】" in x and "【時空】" in x]); s.assertTrue([x for x in xs if "【待查正文】" in x and "【時空】" in x])
     def test_53_建立已存在的作品會被拒絕(s):
         s.tick(5); a = s.st(); s.assertNotEqual(s.run_("new", "P01", str(Path(s.t.name) / "i.txt")).returncode, 0); s.assertEqual(a, s.st())
+    def test_54_同一鏡頭先看次數最少的單位(s):
+        s.tick(200, FAKE_SCENES="3"); sys.path.insert(0, str(NOV.parent)); import nov; ws = nov.WS(s.w); st = s.st(); st["深化"] = []
+        for k in list(st["巡迴"]):
+            if k.startswith("考據"): del st["巡迴"][k]
+            else: st["巡迴"][k].update(次=12, 重置於=0)
+        st["巡迴"]["考據:S001"] = {"次": 3, "空手": 0, "場數": 1, "當時採用": 0}; t = ws.next_deep("P01", st); s.assertEqual(t[0], "考據規劃"); s.assertNotEqual(t[2].split("、")[0], "S001")
 
 if __name__ == "__main__": unittest.main()
