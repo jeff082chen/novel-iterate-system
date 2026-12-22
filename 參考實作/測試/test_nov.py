@@ -82,6 +82,12 @@ class T(unittest.TestCase):
         s.tick(1, FAKE_OLD="1"); s.assertEqual(s.st()["場"]["S001"]["版"], 1)
     def test_27_暫停深化不影響新稿(s):
         s.tick(5); s.run_("say", "暫停深化"); s.tick(200); st = s.st(); s.assertEqual(st["篇"]["A01"]["狀態"], "待作者審閱"); n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
+    def test_29_採用率最高的鏡頭不會獨占(s):
+        s.tick(n=60); sys.path.insert(0, str(NOV.parent)); import nov; ws = nov.WS(s.w); st = s.st()
+        st["深化"] = [{"編號": f"X{i}", "鏡頭": "重讀", "場": "S001", "狀態": "採用", "組": "重讀全書1#1", "目標": "x"} for i in range(10)]
+        for k in [k for k in st["巡迴"] if not k.startswith("重讀")]: del st["巡迴"][k]
+        st["巡迴"] = {"重讀:全書1": {"次": 3, "空手": 0, "場數": 1, "當時採用": 0}}
+        s.assertNotIn("重讀", ws.next_deep("P01", st))
     def test_28_巡迴次數有上限_即使評審永遠偏好新稿(s):
         s.cfg(同一單位最多巡幾次=3); s.tick(900, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); s.assertTrue(all(r["次"] <= 4 for r in s.st()["巡迴"].values())); n = s.calls(); s.tick(FAKE_DEEP="1", FAKE_BETTER_NEW="1"); s.assertEqual(n, s.calls())
     def test_23_待查題會派給研究員_提問不含正文(s):

@@ -72,7 +72,9 @@ class Deep:
         if batch: return ("深化", pid, "、".join(batch.values()))
         for s in self.done_scenes(st):
             if st["場"][s].get("未驗漂移", 0) >= self.cfg["幾次採用後檢查漂移"]: return ("漂移", pid, s)
-        order = list(LENS) if first else sorted(LENS, key=lambda k: -self.rate(st, k))
+        seen = lambda k: [r["次"] for u, r in st.get("巡迴", {}).items() if u.startswith(k + ":")]
+        share = lambda k: self.rate(st, k) / (1 + sum(seen(k)) / max(1, len(self.units(pid, st, k))))    # 採用率除以平均已巡次數，避免贏最多的鏡頭獨占
+        order = list(LENS) if first else sorted(LENS, key=lambda k: -share(k))
         for lens in order:
             us = self.units(pid, st, lens)
             for u, ids in us.items():

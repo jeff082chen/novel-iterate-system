@@ -746,7 +746,7 @@ class WS(Deep):
             if o and sc["版"]: parts.append((f"{s} 修改前", self.text(pid, st, s, o))); parts.append((f"{s} 修改後", self.text(pid, st, s)))
         if not parts: ins["狀態"] = "已完成"; self.reply(iid, ins, "相關場景還沒寫，要求已寫進場景卡，寫作時會套用。"); return
         want = [i for i in ins["項目"] if i["type"] in ("改正文", "改規劃或設定")]
-        v, _ = self.call("驗收員", [("作者原話", ins["原話"]), ("完成條件", "\n".join(f"- {i['done_when']}" for i in want))] + parts, SCHEMA["驗收"], iid)
+        v, _ = self.call("驗收員", [("作者原話", ins["原話"]), ("完成條件", "\n".join(f"- {i['done_when']}" for i in want)), ("原話中已另外處理、不必在這裡驗收的部分", "\n".join(f"- {i['quote']}（{i['type']}）" for i in ins["項目"] if i not in want))] + parts, SCHEMA["驗收"], iid)
         n = ins["驗收次數"] = ins.get("驗收次數", 0) + 1; self.wy(P + f"審核/{iid}-驗收{n}.yaml", v)
         if v["verdict"] == "達成" or n >= 2:
             ins["狀態"] = "已完成" if v["verdict"] == "達成" else "待作者"
