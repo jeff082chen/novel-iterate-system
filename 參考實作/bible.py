@@ -16,13 +16,13 @@ BIBLE_SCHEMA = {
     "設定集": S(entries=L(S(**ENTRY)), decisions=L(S(claim=T, why=T, alternative=T, high_cost=B))),
     "設定維護": S(states=L(S(name=T, state=T, scene=T, quote=T)), new_entries=L(S(**ENTRY, scene=T, quote=T)),
                 arcs=L(S(who=T, step=T, scene=T, quote=T)), rest_steps=L(S(who=T, steps=L(T), why=T)),
-                conflicts=L(S(entry=T, scene=T, quote=T, note=T, goal=T))),
+                conflicts=L(S(entry=T, scene=T, quote=T, note=T, fix={"type": "string", "enum": ["改正文", "改設定"]}, goal=T, body=T))),
 }
 BIBLE_CONFIG = {"設定考據題數": 3, "設定集上限_字": 6000, "設定集全文上限_字": 30000}
 ASK = {
     "出題": "設定集要在寫作前先查資料。列出最多 {n} 題，依重要性排序，只問查到之後會改變設定的事：故事所在的真實地方有哪些去處、彼此怎麼走；時代、制度與行業的實際情形；取材的歷史、神話、信仰、科學或類型原本怎麼說。架空的部分改問現實中結構最像的那一個。每題寫成完全不提這部小說與人物也能查的獨立問題，帶上地區與年代，一題只問一件事。沒有值得查的就交空清單。",
     "建立": "建立設定集。先寫地理，再寫這部作品用得到的歷史、文化、物理、特殊設定、組織、用語，最後每個主要人物各一條，name 用「已定設定」裡的姓名。已定設定與已寫出的情節不可牴觸，只能補得更具體。影響全書的選擇列進 decisions，作者已經決定的不要列。",
-    "維護": "這一章剛寫完或改過。對照設定集與正文，交出需要更新的部分。scene 填出處的場景編號，quote 逐字抄自那一場。states 的 name 只能填設定集已有的條目，state 寫到這一場為止的完整現況，會取代舊的那一段；正文新增而之後可能用到的地方、組織、人物、規矩，用 new_entries。arcs 只填這一章真的走到的步驟，step 逐字抄弧線裡的那一步。rest_steps 只在實際寫法讓後面的步驟不再合理時才填，列出還沒走到的步驟整段新內容。conflicts 只列正文違反設定集裡的規則、或正文前後說法不同的地方。沒有就交空清單。",
+    "維護": "這一章剛寫完或改過。對照設定集與正文，交出需要更新的部分。scene 填出處的場景編號，quote 逐字抄自那一場。states 的 name 只能填設定集已有的條目，state 寫到這一場為止的完整現況，會取代舊的那一段；正文新增而之後可能用到的地方、組織、人物、規矩，用 new_entries。arcs 只填這一章真的走到的步驟，step 逐字抄弧線裡的那一步。rest_steps 只在實際寫法讓後面的步驟不再合理時才填，列出還沒走到的步驟整段新內容。conflicts 只列正文違反設定集裡的規則、或正文前後說法不同的地方，entry 填相關條目的名稱。fix 選一種：設定當初寫得太細或沒料到，改了不影響力量的規則、作者要求過的事和別的場景，填改設定，body 寫這個條目改好後的整段基本內容；其餘填改正文，goal 寫正文要改成怎樣，body 留空。沒有就交空清單。",
 }
 
 
@@ -145,6 +145,10 @@ class Bible:
             if new != a["steps"]: a.setdefault("修訂", []).append({"章": ch, "原": a["steps"], "因": x["why"]}); a["steps"] = new
         for x in v["conflicts"]:
             if not good(x): drop.append(x); continue
+            if x["fix"] == "改設定":      # 正文為準：直接改條目，不花錢去改沒有錯的正文
+                e = by.get(x["entry"])
+                if not e or not x["body"].strip(): drop.append(x); continue
+                e.setdefault("修訂", []).append({"章": ch, "原": e["body"], "因": x["note"], **src(x)}); e["body"] = x["body"]; continue
             self.add_deep(st, "重讀", "結構", x["scene"], f"（吃書）{x['goal']}｜緣由：和設定集〈{x['entry']}〉不合：{x['note']}｜相關原句：{x['quote']}", f"設定{ch}")
         b["維護"][ch] = {s: st["場"][s]["版"] for s in ids}
         self.wy(P + "規劃/全書.yaml", plan); self.wy(P + "進度.yaml", st); self.wy(P + f"審核/設定維護-{ch}.yaml", {**v, "依據消失": gone, "剔除": drop}); self.save_bible(pid, st, b)
@@ -154,7 +158,7 @@ class Bible:
         b = self.y(self.bp(pid)); chg = []; ups = ups if b else []      # 還沒建立設定集時不必改，建立時會讀到作者規則
         for u in ups:
             old = next((e for e in b["條目"] if e["name"] == u["name"]), None); new = {**{k: u[k] for k in ENTRY}, "起": {"據": "計畫"}, "現況": []}
-            chg.append({"對象": f"設定集 {u['name']}", "原": self.entry_text({**old, "now": (old["現況"] or [None])[-1]}, False) if old else "", "新": self.entry_text(new, False)})
+            chg.append({"對象": f"設定集 {u['name']}", "原": self.entry_text({**old, "now": (old["現況"] or [None])[-1]}, False) if old else "", "新": self.entry_text(new, False) + ("\n（由正文得來的現況已清空，下次維護時照新的正文重寫，不是遺漏）" if old and old["現況"] else "")})
             if old:
                 b["條目"][b["條目"].index(old)] = new
                 for r in old["現況"] + [old["起"]]:

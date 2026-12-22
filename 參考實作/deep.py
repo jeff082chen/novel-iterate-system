@@ -11,7 +11,7 @@ CH = L(S(scene=T, goal=T))
 DEEP_SCHEMA = {
     "考據規劃": S(items=L(S(aspect=E("服裝", "用品道具", "地點動線", "天氣光線", "飲食", "職業手藝", "制度價格", "用語", "時代"),
                        state=E("已寫但沒有根據", "寫得籠統", "該寫卻沒寫"), quote=T, question=T, why=T, goal=T))),
-    "重讀": S(items=L(S(type=E("可先埋", "沒下文", "吃書", "人物", "節奏", "擴充"), quotes=L(T), note=T, changes=CH))),
+    "重讀": S(items=L(S(type=E("可先埋", "沒下文", "太齊", "吃書", "人物", "節奏", "擴充"), quotes=L(T), note=T, changes=CH))),
     "風格": S(items=L(S(kind=E("敘述", "描寫", "對話"), drift_quote=T, model_quote=T, note=T, scene=T, goal=T))),
     "評論": S(verdict=E("會想一直讀", "讀得下去", "會放下"), why=T, curve=L(S(scene=T, pull=E("抓住", "普通", "想跳過"), moment=T)),
             ai_taste=L(S(quote=T, cause=T)), dull=L(S(quote=T, note=T)), best=L(T), changes=CH),
@@ -126,6 +126,8 @@ class Deep:
             for g in v["gaps"]:
                 s = next((s for s in ids if have(g["other_quote"], self.text(pid, st, s))), None)
                 if g["leader"] != side and s: new.append((s, f"（對標）{g['transferable']}｜目前這裡：「{g['other_quote']}」｜讀者少了什麼：{g['effect']}", kind))
+        lost = [f"{s}：{g}" for s, g, _ in new if s not in st["場"]]
+        if lost: v["沒有排進去的"] = lost; self.log(f"  ！{lens} {unit} 有 {len(lost)} 項認不出場景，沒有排進去")
         self.wy(P + f"審核/巡迴/{lens}-{unit}-{n+1}.yaml", v); grp = f"{lens}{unit}#{n+1}"
         if lens == "評論": self.blame(pid, st, ids, v); self.trim(pid, st, ids, grp, v["dull"])
         for s, g, k in new:
@@ -242,7 +244,7 @@ class Deep:
             a = st["篇"][sc["篇"]]; a["未送採用"] = a.get("未送採用", 0) + 1
             if w != "新": continue
             sc["採用累計"] = sc.get("採用累計", 0) + 1        # 只有真的勝出才算進展，平手採用不算，否則永遠不會收斂
-            for u in st["巡迴"]:
+            for u in st.get("巡迴", {}):
                 if x["組"].split("#")[0] == u.replace(":", ""): st["巡迴"][u]["空手"] = 0
         for sid in {x["場"] for x in xs}:                     # 這一場沒有其他待改項目了，才統一複核並重抽帳本
             if st["場"][sid].get("待重驗") and not any(y["場"] == sid and y["狀態"] == "待做" for y in st["深化"]): st["場"][sid].pop("待重驗"); st["場"][sid]["狀態"] = "待複核"

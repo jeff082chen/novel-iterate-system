@@ -222,8 +222,26 @@ class T(unittest.TestCase):
         s.tick(); old = s.bib()["維護"]["C01"]; s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); new = s.bib()["維護"]["C01"]; s.assertNotEqual(old, new); s.assertEqual(new, {k: s.st()["場"][k]["版"] for k in new})
     def test_67_作者改地圖_整條重寫並驗收(s):
         s.tick(); s.run_("say", "把地圖改大一點"); s.tick(); e = s.bib()["條目"][0]; s.assertEqual(e["起"], {"據": "計畫"}); s.assertIn("設定集", (s.w / "作品/P01/審核/I0001-設定變更.yaml").read_text()); s.assertIn("驗收：達成", s.reply(1))
+    def test_77_改章名_不會弄壞章編號(s):
+        s.tick(); s.run_("say", "把章名改掉"); s.tick(); st = s.st(); ch = st["場"]["S001"]["章"]; s.assertEqual(st["章"][ch]["名"], "新的章名"); s.assertIn("新的章名", (s.w / "作品/P01/規劃/全書.yaml").read_text()); s.assertEqual(yaml.safe_load((s.w / "作品/P01/規劃/場景/S001.yaml").read_text())["chapter"], ch); s.assertIn("新的章名", (s.w / "作品/P01/審核/I0001-設定變更.yaml").read_text())
     def test_68_正文和設定集衝突_排進改稿(s):
         s.tick(FAKE_CONFLICT="1"); s.assertTrue([x for x in s.st()["深化"] if "和設定集" in x["目標"]])
+    def test_78_該改的是設定_就改條目不動正文(s):
+        s.tick(FAKE_CONFLICT="設定"); b = s.bib()["條目"]; s.assertTrue([e for e in b if e.get("修訂") and e["修訂"][0]["原"] != "" and e["修訂"][0]["章"] == "C01"]); s.assertFalse([x for x in s.st()["深化"] if "和設定集" in x["目標"]])
+    def test_79_改稿者認為不必改_不存新版也不評比(s):
+        s.tick(); v = s.st()["場"]["S001"]["版"]; s.run_("say", "S001 請改短一點"); s.tick(FAKE_SAME="1", FAKE_BETTER="平手"); x = s.st()["場"]["S001"]; s.assertEqual((x["版"], x["末版"], x["狀態"]), (v, v, "完成")); s.assertEqual(x["目標"], []); s.assertIn("驗收：達成", s.reply(1)); d = s.w / "作品/P01/審核"; s.assertTrue(list(d.glob("S001-未改-*"))); s.assertFalse(list(d.glob("S001-比較-*")))
+        s.assertTrue(any("全文（改稿者判斷不必改）" in u for _, y, u in s.packs()))
+    def test_80_必改而改稿者不動_走到上限後列為殘留(s):
+        s.tick(FAKE_MUST="1", FAKE_SAME="1"); x = s.st()["場"]["S001"]; s.assertEqual((x["版"], x["狀態"]), (1, "完成")); s.assertTrue(x["殘留"])
+    def test_81_兩則要求改到同一場_驗收時知道另一則(s):
+        s.tick(); s.run_("say", "S001 請改短一點"); s.run_("say", "S001 請多一點雨"); s.tick(FAKE_BETTER="平手"); g = [u for _, y, u in s.packs() if "【完成條件】" in u and "這段期間作者另外要求的事" in u]
+        s.assertTrue(any("請改短一點" in u.split("這段期間作者另外要求的事")[1].split("\n\n【")[0] for u in g)); s.assertTrue(any("請多一點雨" in u.split("這段期間作者另外要求的事")[1].split("\n\n【")[0] for u in g))
+    def test_82_場景欄帶說明_照樣排進去並拆成各場(s):
+        s.tick(80, FAKE_LABEL="1"); x = [i for i in s.st()["深化"] if i["鏡頭"] == "評論" and "〔S001、S002 的開頭〕" in i["目標"]]; s.assertEqual({i["場"] for i in x}, {"S001", "S002"})
+    def test_76_設定集衝突在鏡頭開看之前就採用_不會當掉(s):
+        o = s.tick(8, FAKE_CONFLICT="1", FAKE_DEEP="1", FAKE_BETTER_NEW="1")
+        while "巡迴" not in s.st() and not [x for x in s.st().get("深化", []) if x["狀態"] == "採用"]: s.tick(1, FAKE_CONFLICT="1", FAKE_DEEP="1", FAKE_BETTER_NEW="1")
+        s.assertTrue([x for x in s.st()["深化"] if x["狀態"] == "採用" and "和設定集" in x["目標"]]); s.assertNotIn("巡迴", s.st())
     def test_69_只裝舊版的作品_會補建設定集並補維護(s):
         s.tick(); (s.w / "作品/P01/設定集.yaml").unlink(); subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "x"], cwd=s.w, check=True); s.tick(); s.assertIn("C01", s.bib()["維護"]); s.assertEqual(s.st()["規劃待辦"], [])
     def test_70_回到去過的地方_帶上那裡發生過的事(s):
