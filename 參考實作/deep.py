@@ -50,7 +50,7 @@ class Deep:
         if first or r["次"] - r.get("重置於", 0) >= self.cfg["同一單位最多巡幾次"]: return False
         changed = sum(st["場"][s].get("採用累計", 0) for s in ids) - r["當時採用"]
         need = self.cfg["全書重讀間隔_採用數"] if LENS[lens][1] == "全書" else 2
-        return changed >= need or (r["空手"] < self.cfg["連續空手幾次就收斂"] and (changed or LENS[lens][1] != "全書" or r["次"] < 2))
+        return changed >= need or (r["空手"] < self.cfg["連續空手幾次就收斂"] and (changed or LENS[lens][1] != "全書" or r["次"] - r.get("重置於", 0) < 2))
 
     def revive(self, st):
         """作者給了新回饋：過去判定收斂的地方值得再看。"""
@@ -164,9 +164,9 @@ class Deep:
     def do_deepresearch(self, pid):
         """所有待查問題平行查；同一場的結果合成一次深化，避免一場戲被改五次。"""
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); qs = [x for x in st["待查"] if x.get("深化") and "結果" not in x][:self.cfg["平行數"] * 3]
-        run = lambda q: self.call("研究員", [("來源簿", self.rd("共用/考據/來源簿.md")), ("問題", q["問題"])], self.SCHEMA["考據"], f"考據{q['場']}", tools="WebSearch,WebFetch")
+        run = lambda q: self.lookup(pid, q["問題"], f"考據{q['場']}", q["面向"])
         with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, qs))
-        for q, (v, key) in zip(qs, res): self.wy(f"共用/考據/{key}.yaml", {"問題": q["問題"], "面向": q["面向"], "查閱日": self.today(), **v}); self.note_sources(q, v); q.update(結果=v["verdict"] if v["sources"] else "查無", 卡=key)
+        for q, (v, key) in zip(qs, res): self.note_sources(q, v); q.update(結果=v["verdict"] if v["sources"] else "查無", 卡=key)
         for sid in dict.fromkeys(q["場"] for q in qs):
             ok = [x for x in st["待查"] if x["場"] == sid and x.get("深化") and x.get("結果") not in (None, "查無") and not x.get("已排")]
             if any(x["場"] == sid and x.get("深化") and "結果" not in x for x in st["待查"]) or not ok: continue
@@ -193,7 +193,8 @@ class Deep:
         P = f"作品/{pid}/"; sid = x["場"]; sc = st["場"][sid]; c = self.card(pid, sid); o = st["順序"]; nx = next((s for s in o[o.index(sid) + 1:] if st["場"][s]["版"]), None)
         mats = "\n".join(f"- {k['問題']}\n  {k['answer']}（適用：{k['valid_for']}）" for k in (self.y(f"共用/考據/{m}.yaml") for m in x["材料"]))
         n, m = self.size(self.text(pid, st, sid)), self.limit(pid, sid); room = "" if m >= 10 ** 9 or x.get("篇幅") else f"\n\n篇幅：這一場預定{c['length']}，原稿約 {n} 字。" + (f"改完不得超過 {m} 字。" if n < m else "已經超過預定，改完不得比原稿長：要加東西，就先刪掉作用重複的段落。")
-        return [("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
+        undone = "\n".join("- " + y["目標"].split("｜")[0][:200] for y in st["深化"] if y["場"] == sid and y["狀態"] == "作者還原")
+        return [("時空", self.world(pid)), ("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), ("作者撤回過的改動（不要再做同樣的事）", undone), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
                 ("下一場的開頭", self.text(pid, st, nx)[:800] if nx else ""), ("作者規則", self.rules(pid)), ("此時不能說破", c.get("must_not_reveal", "")), ("考據材料", mats), ("原稿", self.text(pid, st, sid)),
                 ("必須保留", "\n".join("- " + k for k in [k for k in sc.get("保留", []) if self.norm(k) not in self.norm(x["目標"])] + sc.get("作者句", []))), ("目標", x["目標"] + room)]
 

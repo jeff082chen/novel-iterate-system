@@ -20,14 +20,15 @@ def gen(s, k=""):
             return "甲" if int(g(a_)) > int(g(b_)) else "乙"
         if k == "better": return os.environ.get("FAKE_BETTER", e[-1])
         if k == "verdict": return os.environ.get("FAKE_VERDICT", e[0])
-        if k == "type" and "改正文" in e and "時空" in user.split("【作者訊息")[-1]: return "改規劃或設定"
+        if k == "type" and "改正文" in e and re.search("時空|刪掉", user.split("【作者訊息")[-1]): return "改規劃或設定"
         if k == "type" and "改正文" in e: return "改正文" if "S001" in user.split("【作者訊息")[-1] else "常設規則" if "以後" in user.split("【作者訊息")[-1] else "討論"
         if k == "scope" and "指定處" in e: return "全域" if "以後" in user.split("【作者訊息")[-1] else "指定處"
         return e[0]
     if s["type"] == "object": return {x: gen(y, x) for x, y in s["properties"].items()}
     if s["type"] == "array":
+        if k == "remove_scenes" and "刪掉" in user.split("【作者要求")[-1]: return ["S002"]
         if k in ("setting_updates", "new_characters") and "時空" in user.split("【作者要求")[-1]: return [gen(s["items"], k)]
-        if k in ("depends_on", "updates", "character_updates", "setting_updates", "new_characters", "card_updates", "rewrite", "new_scenes", "decisions"): return []
+        if k in ("depends_on", "updates", "character_updates", "setting_updates", "new_characters", "card_updates", "rewrite", "remove_scenes", "move_scenes", "new_scenes", "decisions"): return []
         if k == "present": return ["甲乙"]
         if k == "scenes" and s["items"]["type"] == "string": return ["S001"]
         n = {"parts": 2, "chapters": 1, "voices": 3, "scenes": int(os.environ.get("FAKE_SCENES", "2"))}.get(k, 1)
@@ -42,7 +43,7 @@ def gen(s, k=""):
     if k == "goal" and os.environ.get("FAKE_BETTER_NEW"): return "目標" + h
     return f"假的{k}欄位"
 n_ = max([int(x) for x in re.findall(r"深(\d+)", user)] or [0]) + 1 if "寫得更好" in sysp else 0
-v = gen(sc) if sc else f"<正文>\n{'深%d ' % n_ if n_ else ''}第{h}場的正文第一句話。後面還有別的內容。\n</正文>\n<旁註>無</旁註><回應>已改</回應><待查>{'某條鐵路支線在二〇二三年是否仍有營運？' if os.environ.get('FAKE_ASK') else ''}</待查>"
+v = gen(sc) if sc else f"<正文>\n{'深%d ' % n_ if n_ else ''}第{h}場的正文第一句話。後面還有別的內容。\n</正文>\n<旁註>無</旁註><回應>已改</回應><待查>{os.environ.get('FAKE_ASK', '').replace('1', '某條鐵路支線在二〇二三年仍有營運')}</待查>"
 if not sc and os.environ.get("FAKE_BAD"): v = "忘了加標籤的輸出"
 print(json.dumps({"is_error": False, "result": v if not sc else "", "structured_output": v if sc else None, "total_cost_usd": 0.01,
                   "usage": {"input_tokens": 10, "output_tokens": 10}}, ensure_ascii=False))
