@@ -440,6 +440,9 @@ class T(unittest.TestCase):
         c["happens"] = "很滿的計畫"; w.wy(f"作品/P01/規劃/場景/{b}.yaml", c); f.write_text(yaml.safe_dump({**m, "密度": {"變化": 1, "新資訊": 2, "線": 2}}, allow_unicode=True)); seen.clear(); w.do_calib("P01", ch)
         s.assertEqual([r for r, _ in seen], ["密度員", "規劃師", "密度員"]); s.assertIn("超出：改變局面的事排了 6 件，作者要的大約 2 件", seen[1][1]["每張卡片裝了多少事"]); s.assertEqual(w.card("P01", b)["happens"], "剩兩件事")
         d = s.st()["決策"][-1]; s.assertEqual(d["內容"], ["移走的事"]); s.assertNotIn("移走的事", d["claim"])
+    def test_135_重新下載的工作區照樣能用(s):
+        s.tick(12); a = s.w; b = Path(s.t.name) / "clone"; subprocess.run(["git", "clone", "-q", str(a), str(b)], check=True); s.w = b; s.assertFalse((b / "系統/執行").exists())
+        s.run_("say", "讀到 S001"); s.tick(3); s.assertTrue(s.st()["場"]); s.run_("doctor"); s.run_("status"); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.w = a
     def test_125_改書名篇名和開場前的記憶(s):
         s.done(); s.run_("say", "書名和時空換一下，篇名也改，他記得的事也不對"); s.tick(1); st = s.st(); s.assertEqual(st["篇"]["A01"]["名"], "新篇名"); se = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(se["title"], "假的value欄位")
         o = yaml.safe_load((s.w / "作品/P01/角色/起點.yaml").read_text())["items"]; ks = [b["號"] for m in o for b in m["beliefs"]]; s.assertEqual(len(ks), len(set(ks))); s.assertTrue((s.w / "小說/假的value欄位.md").exists()); s.assertIn("新篇名", (s.w / "小說/假的value欄位.md").read_text())

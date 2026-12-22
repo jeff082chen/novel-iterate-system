@@ -171,6 +171,7 @@ class WS(Author, Deep, Bible, People, Density):
         with open(self.p("系統/執行/日誌.txt"), "a") as f: f.write(line + "\n")
 
     def lock(self):
+        self.p("系統/執行/呼叫").mkdir(parents=True, exist_ok=True)      # 不進版本庫，重新下載的工作區沒有這個資料夾
         f = open(self.p("系統/執行/鎖"), "w")
         try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError: print("另一個工作輪正在執行，本次不做事"); sys.exit(0)
