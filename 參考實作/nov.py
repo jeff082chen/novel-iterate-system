@@ -48,7 +48,7 @@ E = lambda *v: {"type": "string", "enum": list(v)}
 CARD = dict(chapter=T, title=T, when=T, where=T, present=L(T), pov=T, happens=T, wants=T,
             must_not_reveal=T, end_state=T, depends_on=L(T), length=T)
 SCHEMA = {
-    "定位": S(title=T, premise=T, setting=T, timespan=T,
+    "定位": S(title=T, genre=T, premise=T, setting=T, timespan=T,
             voices=L(S(name=T, pov=T, distance=T, how=T)),
             characters=L(S(name=T, basics=T, want=T, avoids_by=T, misjudges=T, speech=T, speech_samples=L(T), boundary=T)),
             relations=L(S(a=T, b=T, a_to_b=T, b_to_a=T)),
@@ -111,16 +111,21 @@ class WS(Deep):
 
     AUTHOR = re.compile(r"作者/(收件匣\.md|規則/)")   # 只有作者會改的位置；任何回滾都不得碰
 
+    def touched(self):
+        """系統只新增正文檔，從不修改既有的；既有正文檔有變動，一定是作者改的。"""
+        return [l[3:].strip('"') for l in self.dirty().splitlines() if "M" in l[:2] and re.match(r"作品/P\d+/正文/S\d+/v\d+\.md$", l[3:].strip('"'))]
+
     def rollback(self):
         """退回上次提交，但保住作者在執行期間寫下的東西。"""
-        mine = [l[3:].strip('"') for l in self.dirty().splitlines() if self.AUTHOR.match(l[3:].strip('"'))]
+        mine = [l[3:].strip('"') for l in self.dirty().splitlines() if self.AUTHOR.match(l[3:].strip('"'))] + self.touched()
         keep = {a: self.rd(a) for a in mine if self.p(a).is_file()}
         self.git("reset", "-q", "--hard", "HEAD"); self.git("clean", "-fdq")
         for a, t in keep.items(): self.wr(a, t)
 
     def commit(self, msg):
-        self.git("add", "-A")
-        if self.dirty(): self.git("commit", "-qm", msg)
+        self.git("add", "-A"); own = self.touched()
+        if own: self.git("reset", "-q", "HEAD", "--", *own)      # 執行期間作者改了正文：不混進這次提交，下一輪開工時照「作者親改」納入
+        if self.git("diff", "--cached", "--name-only"): self.git("commit", "-qm", msg)
         self.log(msg)
 
     def log(self, msg):
@@ -171,6 +176,12 @@ class WS(Deep):
                 sc["作者句"] = [x for x in sc.get("作者句", []) if self.norm(x) in self.norm(text)] + mine
                 sc.update(版=v, 狀態="待複核", 作者親改=True, 需漣漪=True, 基準版=v, 未驗漂移=0); self.reopen(st, sid); self.wy(f"作品/{pid}/進度.yaml", st)
                 self.log(f"作者親改 {sid}，存為 v{v}")
+            elif path.endswith(".yaml") and self.p(path).is_file():
+                try: ok = isinstance(yaml.load(self.rd(path), _L), (dict, list, type(None)))
+                except yaml.YAMLError: ok = False
+                if not ok:                       # 格式壞掉的設定檔會讓每一輪都當機：另存後還原，並告訴作者
+                    r = self.p("系統/救援", now().strftime("%m%d-%H%M%S")); r.mkdir(parents=True, exist_ok=True); (r / Path(path).name).write_text(self.rd(path))
+                    self.git("checkout", "--", path) if "?" not in l[:2] else self.p(path).unlink(); self.log(f"{path} 不是有效的 YAML，已還原；你改的版本存在 {r.relative_to(self.root)}")
         if self.dirty(): self.commit("納入作者的變更")
 
     def step(self, name):
@@ -213,6 +224,7 @@ class WS(Deep):
         if out.exists():
             self.log(f"  ↺ {role} {tag} 沿用已付費結果 {key}"); return json.loads(out.read_text())["value"], key
         est = len(system + user) * 1.3 / 1e6 * c["輸入單價_每百萬"] + c["單次輸出上限_tokens"] / 1e6 * c["輸出單價_每百萬"]
+        if tools: est = max(est, cap or c["研究員單次上限_USD"])      # 會自己多次搜尋的呼叫，以單次上限預留
         with self.tl:
             spent, held = self.ledger()
             if spent + held + est > c["月上限_USD"]:
@@ -329,6 +341,9 @@ class WS(Deep):
         if not pid: return ("等待", "沒有作用中的專案")
         st = self.y(f"作品/{pid}/進度.yaml")
         if st["規劃待辦"]: return ("規劃", pid, st["規劃待辦"][0])
+        if s.get("深化", True) is False:           # 暫停時還有排隊中的改動：已採用的先複核入帳，不讓帳本停在舊版
+            late = next((x for x in st["順序"] if st["場"][x].pop("待重驗", None) and st["場"][x]["狀態"] == "完成"), None)
+            if late: return ("複核", pid, late)
         for iid in self.open_instr(pid):
             ins = self.y(f"系統/指令/{iid}.yaml")
             if ins["狀態"] == "執行中" and all(st["場"][x]["狀態"] in ("完成", "待寫") for x in ins["場"]): return ("驗收", pid, iid)
@@ -391,8 +406,8 @@ class WS(Deep):
         cur = self.rd(P + "設定.yaml")
         dec = lambda ds: st["決策"].extend({"編號": f"D{len(st['決策'])+1+i:02d}", "狀態": "系統暫定", **d} for i, d in enumerate(ds))
         if what == "定位":
-            v, _ = self.call("規劃師", base + [("這次要交的", "書名、前提、時空、三種差異明顯且都適合本作的敘述聲音（voices）、主要人物、雙向關係、高影響決策。")], SCHEMA["定位"], what)
-            dec(v.pop("decisions")); self.wy(P + "設定.yaml", v)
+            v, _ = self.call("規劃師", base + [("這次要交的", "書名、類型（genre：一句話寫明題材、讀者群與語言，供尋找同類作品，不得透露本作情節或人名）、前提、時空、三種差異明顯且都適合本作的敘述聲音（voices）、主要人物、雙向關係、高影響決策。")], SCHEMA["定位"], what)
+            meta.setdefault("對標類型", v.pop("genre")); self.wy(P + "作品.yaml", meta); dec(v.pop("decisions")); self.wy(P + "設定.yaml", v)
         elif what == "篇章":
             v, _ = self.call("規劃師", base + [("已定設定", cur), ("這次要交的", "全書篇與章的配置、主要人物變化的步驟。篇幅與篇章數以作者構想為準。")], SCHEMA["篇章"], what)
             self.wy(P + "規劃/全書.yaml", v); n = 0
@@ -499,6 +514,7 @@ class WS(Deep):
         sc = st["場"][sid]; sc["末版"] += 1; v = sc["末版"]
         self.wr(f"作品/{pid}/正文/{sid}/v{v}.md", text + "\n"); self.wr(f"作品/{pid}/正文/{sid}/v{v}.旁註.md", note + "\n")
         if adopt: sc["版"] = v
+        if state == "待檢": sc.update(基準版=v, 未驗漂移=0)      # 全新的稿子，不再和更早的稿子比
         sc["狀態"] = state; return v
 
     def broke(self, sc, new): return [x for x in sc.get("作者句", []) if self.norm(x) not in self.norm(new)]      # 作者親手寫的句子，除非作者要求，不得被改掉
@@ -589,7 +605,7 @@ class WS(Deep):
         self.wy(P + "進度.yaml", st)
 
     def do_recheck(self, pid, sid):
-        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; text = self.text(pid, st, sid); ok, bad = self.check(pid, st, sid, text)
+        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; sc.pop("待重驗", None); text = self.text(pid, st, sid); ok, bad = self.check(pid, st, sid, text)
         self.wy(P + f"審核/{sid}-v{sc['版']}-複核.yaml", {"查核": ok, "引文不實而剔除": bad})
         must = [f"（{i['kind']}）「{i['quote']}」：{i['note']}｜依據：{i['basis']}" for i in ok if i["severity"] == "必改" and not i["maybe_intentional"]]
         if must and not sc.get("作者親改") and sc["改輪"] < self.cfg["同一問題改稿輪數"]: sc.update(狀態="待改", 目標=must)

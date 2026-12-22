@@ -179,7 +179,7 @@ class Deep:
         mats = "\n".join(f"- {k['問題']}\n  {k['answer']}（適用：{k['valid_for']}）" for k in (self.y(f"共用/考據/{m}.yaml") for m in x["材料"]))
         return [("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
                 ("下一場的開頭", self.text(pid, st, nx)[:800] if nx else ""), ("作者規則", self.rules(pid)), ("此時不能說破", c.get("must_not_reveal", "")), ("考據材料", mats), ("原稿", self.text(pid, st, sid)),
-                ("必須保留", "\n".join("- " + k for k in sc.get("保留", []) + sc.get("作者句", []))), ("目標", x["目標"])]
+                ("必須保留", "\n".join("- " + k for k in [k for k in sc.get("保留", []) if self.norm(k) not in self.norm(x["目標"])] + sc.get("作者句", []))), ("目標", x["目標"])]
 
     def do_deep(self, pid, xids):
         """平行改多場、平行比較；結果回來後再依序寫入狀態。"""
@@ -231,7 +231,7 @@ class Deep:
 
     def do_findbench(self, pid):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); m = self.y(P + "作品.yaml"); n = self.cfg["對標作品數"]
-        kind = m.get("對標類型") or "台灣背景的現代群像生活小說（大學生、合租、家庭或朋友日常），以繁體中文寫成"
+        kind = m.get("對標類型") or "、".join(m["類型"]) or "以繁體中文寫成的長篇小說"
         v, _ = self.call("研究員", [("問題", f"找出 {n + 3} 部受讀者歡迎的小說，類型接近：{kind}。受歡迎要有依據（獎項、銷量、點閱或改編）。每部都要有任何人不必登入就能讀到正文段落的合法網址（作者或出版社公開的試閱、連載平台免費章節、公版全文），read_url 必須是你實際打開並確認看得到小說正文的那一頁，不是書籍介紹。\n可能的來源：連載平台的免費章節（鏡文學、KadoKado 角角者、POPO 原創等）、出版社官網或博客來商品頁的試閱與內容連載、媒體書摘（Openbook、鏡週刊、關鍵評論網等）、公版全文。盡量涵蓋不同寫法：至少一半是讀者多、節奏快的通俗或網路小說，其餘可以是獲獎作品。\n這一題例外，可以搜尋十二次、打開二十頁。")],
                          DEEP_SCHEMA["找對標"], "找對標", tools="WebSearch,WebFetch", cap=self.cfg["找對標上限_USD"]); ok = []
         for i, w in enumerate(v["works"], 1):

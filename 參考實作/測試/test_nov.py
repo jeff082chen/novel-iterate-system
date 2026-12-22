@@ -123,5 +123,15 @@ class T(unittest.TestCase):
         s.run_("say", "以後所有作品都不要寫下雨"); s.tick(1, NOV_CRASH="before_commit"); s.tick(1); s.assertEqual((s.w / "作者/規則/全域.md").read_text().count("不要寫下雨"), 1)
     def test_37_作者要求的改動_成為新的漂移基準(s):
         s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); sc = s.st()["場"]["S001"]; s.assertEqual(sc["基準版"], sc["版"])
+    def test_38_步驟執行中作者改正文_不會混進系統提交(s):
+        s.tick(); s.run_("say", "S002 那場請改短一點"); f = s.w / "作品/P01/正文/S001/v1.md"; o = f.read_text()
+        env = {**os.environ, "PATH": f"{H/'bin'}:{os.environ['PATH']}", "FAKE_SLEEP": "2"}
+        p = subprocess.Popen([sys.executable, str(NOV), str(s.w), "tick", "--tasks", "1"], env=env, stdout=subprocess.DEVNULL); time.sleep(1.2); f.write_text("作者在執行期間改的整場。\n"); p.wait()
+        s.tick(1); s.assertEqual(f.read_text(), o); s.assertIn("作者在執行期間改的", s.text(s.st()["場"]["S001"]["版"]))
+    def test_39_作者把設定檔改壞_還原並保留副本(s):
+        s.tick(); f = s.w / "作品/P01/規劃/場景/S001.yaml"; o = f.read_text(); f.write_text("title: [沒有結尾\n"); s.assertIn("不是有效的 YAML", s.tick(1)); s.assertEqual(f.read_text(), o); s.assertTrue(list((s.w / "系統/救援").rglob("S001.yaml")))
+    def test_40_暫停深化時_已採用的改動仍會入帳(s):
+        s.tick(); f = s.w / "作品/P01/進度.yaml"; d = s.st(); d["場"]["S001"].update(版=9, 末版=9, 待重驗=True); f.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False)); (s.w / "作品/P01/正文/S001/v9.md").write_text(s.text(1))
+        s.assertNotEqual(s.run_("doctor").returncode, 0); s.run_("say", "暫停深化"); s.tick(); s.assertNotIn("待重驗", s.st()["場"]["S001"]); s.assertEqual(s.run_("doctor").returncode, 0)
 
 if __name__ == "__main__": unittest.main()
