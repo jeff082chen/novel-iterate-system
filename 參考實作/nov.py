@@ -47,10 +47,11 @@ E = lambda *v: {"type": "string", "enum": list(v)}
 
 CARD = dict(chapter=T, title=T, when=T, where=T, present=L(T), pov=T, happens=T, wants=T,
             must_not_reveal=T, end_state=T, depends_on=L(T), length=T)
+PERSON = S(name=T, basics=T, want=T, avoids_by=T, misjudges=T, speech=T, speech_samples=L(T), boundary=T)
 SCHEMA = {
     "定位": S(title=T, genre=T, premise=T, setting=T, timespan=T,
             voices=L(S(name=T, pov=T, distance=T, how=T)),
-            characters=L(S(name=T, basics=T, want=T, avoids_by=T, misjudges=T, speech=T, speech_samples=L(T), boundary=T)),
+            characters=L(PERSON),
             relations=L(S(a=T, b=T, a_to_b=T, b_to_a=T)),
             decisions=L(S(claim=T, why=T, alternative=T, high_cost=B))),
     "篇章": S(parts=L(S(title=T, span=T, happens=T, start_state=T, end_state=T, chapters=L(S(title=T, happens=T)))),
@@ -68,7 +69,8 @@ SCHEMA = {
     "解讀": S(items=L(S(type=E("討論", "提問", "常設規則", "改正文", "改規劃或設定"), quote=T,
                       scope=E("全域", "類型", "作品", "指定處"), scenes=L(T), goal=T, done_when=T)),
             reply=T, assumptions=T, needs_author=T),
-    "改規劃": S(character_updates=L(S(name=T, field=E("basics", "want", "avoids_by", "misjudges", "speech", "boundary"), value=T)),
+    "改規劃": S(setting_updates=L(S(field=E("premise", "setting", "timespan"), value=T)), new_characters=L(PERSON),
+             character_updates=L(S(name=T, field=E("basics", "want", "avoids_by", "misjudges", "speech", "boundary"), value=T)),
              card_updates=L(S(scene=T, field=E(*CARD), value=T)),
              rewrite=L(S(scene=T, goal=T, keep=T)),
              new_scenes=L(S(after=T, **CARD)), kept=T, reason=T),
@@ -751,7 +753,7 @@ class WS(Deep):
             elif it["type"] == "改正文":
                 hit += self.assign(pid, st, iid, [(x, it["goal"], "") for x in it["scenes"]], raw); notes.append(f"安排修改 {'、'.join(it['scenes'])}：{it['goal']}")
             elif it["type"] == "改規劃或設定": h, n = self.replan(pid, st, iid, it, raw); hit += h; notes.append(n)
-        ins.update(項目=v["items"], 場=sorted(set(hit)), 狀態="執行中" if hit else ("待作者" if v["needs_author"] else "已完成")); self.wy(P + "進度.yaml", st)
+        ins.update(項目=v["items"], 場=sorted(set(hit)), 狀態="執行中" if hit or self.y(P + f"審核/{iid}-設定變更.yaml") else ("待作者" if v["needs_author"] else "已完成")); self.wy(P + "進度.yaml", st)
         self.reply(iid, ins, "\n\n".join(x for x in [v["reply"], "\n".join(f"- {n}" for n in notes), v["assumptions"] and "採用的假設：" + v["assumptions"], v["needs_author"] and "需要你決定：" + v["needs_author"]] if x))
 
     def assign(self, pid, st, iid, rows, raw):
@@ -774,11 +776,13 @@ class WS(Deep):
         P = f"作品/{pid}/"; words = set(re.findall(r"[\u4e00-\u9fff]{2,4}", it["goal"] + raw))
         written = "\n\n".join(f"{s}\n{self.text(pid, st, s)}" for s in st["順序"] if st["場"][s]["版"])[:60000]
         v, _ = self.call("規劃師", [("設定", self.rd(P + "設定.yaml")), ("全部場景卡", "\n\n".join(f"{s}（{st['場'][s]['狀態']}）\n{self.card_text(pid, s)}" for s in st["順序"])),
-            ("已寫正文", written), ("作者規則", self.rules(pid)), ("這次要交的", "依作者要求更新人物設定、場景卡，並列出已寫正文中必須改的場景（rewrite）與各自的修改目標。"
+            ("已寫正文", written), ("作者規則", self.rules(pid)), ("這次要交的", "依作者要求更新前提或時空（setting_updates，整欄重寫）、人物設定、場景卡，需要新人物才用 new_characters，並列出已寫正文中必須改的場景（rewrite）與各自的修改目標。"
             "只動真的受影響的地方，kept 說明可以完整保留的部分。未寫的場景只更新場景卡，不列入 rewrite。需要新增場景才用 new_scenes，after 填前一場編號，chapter 填章編號。"),
             ("作者要求", f"原話：{raw}\n要達成：{it['goal']}\n完成條件：{it['done_when']}")], SCHEMA["改規劃"], iid)
         se = self.y(P + "設定.yaml"); chg = [{"對象": f"人物設定 {u['name']} {u['field']}", "原": next((c.get(u["field"]) for c in se["characters"] if c["name"] == u["name"]), ""), "新": u["value"]} for u in v["character_updates"]]
         chg += [{"對象": f"場景卡 {u['scene']} {u['field']}", "原": self.card(pid, u["scene"]).get(u["field"], ""), "新": u["value"]} for u in v["card_updates"] if u["scene"] in st["場"]]
+        chg += [{"對象": f"設定 {u['field']}", "原": se.get(u["field"], ""), "新": u["value"]} for u in v["setting_updates"]] + [{"對象": f"新人物 {c['name']}", "原": "", "新": c} for c in v["new_characters"]]
+        se.update({u["field"]: u["value"] for u in v["setting_updates"]}); se["characters"] += [c for c in v["new_characters"] if c["name"] not in [x["name"] for x in se["characters"]]]
         self.wy(P + f"審核/{iid}-設定變更.yaml", (self.y(P + f"審核/{iid}-設定變更.yaml") or []) + chg)
         for u in v["character_updates"]:
             for c in se["characters"]:
@@ -802,7 +806,7 @@ class WS(Deep):
         v, _ = self.call("驗收員", [("作者原話", ins["原話"]), ("完成條件", "\n".join(f"- {i['done_when']}" for i in want)), ("原話中已另外處理、不必在這裡驗收的部分", "\n".join(f"- {i['quote']}（{i['type']}）" for i in ins["項目"] if i not in want)),
             ("設定與場景卡的變更（尚未寫成正文的場景只會改卡片）", self.rd(P + f"審核/{iid}-設定變更.yaml"))] + parts, SCHEMA["驗收"], iid)
         n = ins["驗收次數"] = ins.get("驗收次數", 0) + 1; self.wy(P + f"審核/{iid}-驗收{n}.yaml", v)
-        if v["verdict"] == "達成" or n >= 2:
+        if v["verdict"] == "達成" or n >= 2 or not parts:      # 只改設定的指示沒有場景可以重改，未達成就直接交回作者
             ins["狀態"] = "已完成" if v["verdict"] == "達成" else "待作者"
             for s in ins["場"]: st["場"][s].pop("指令", None)
             self.reply(iid, ins, f"驗收：{v['verdict']}。{v['missing']}" + (f"\n附帶影響：{v['side_effects']}" if v["side_effects"] else ""))

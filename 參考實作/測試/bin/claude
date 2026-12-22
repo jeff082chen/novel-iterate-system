@@ -20,12 +20,14 @@ def gen(s, k=""):
             return "甲" if int(g(a_)) > int(g(b_)) else "乙"
         if k == "better": return os.environ.get("FAKE_BETTER", e[-1])
         if k == "verdict": return os.environ.get("FAKE_VERDICT", e[0])
+        if k == "type" and "改正文" in e and "時空" in user.split("【作者訊息")[-1]: return "改規劃或設定"
         if k == "type" and "改正文" in e: return "改正文" if "S001" in user.split("【作者訊息")[-1] else "常設規則" if "以後" in user.split("【作者訊息")[-1] else "討論"
         if k == "scope" and "指定處" in e: return "全域" if "以後" in user.split("【作者訊息")[-1] else "指定處"
         return e[0]
     if s["type"] == "object": return {x: gen(y, x) for x, y in s["properties"].items()}
     if s["type"] == "array":
-        if k in ("depends_on", "updates", "character_updates", "card_updates", "rewrite", "new_scenes", "decisions"): return []
+        if k in ("setting_updates", "new_characters") and "時空" in user.split("【作者要求")[-1]: return [gen(s["items"], k)]
+        if k in ("depends_on", "updates", "character_updates", "setting_updates", "new_characters", "card_updates", "rewrite", "new_scenes", "decisions"): return []
         if k == "present": return ["甲乙"]
         if k == "scenes" and s["items"]["type"] == "string": return ["S001"]
         n = {"parts": 2, "chapters": 1, "voices": 3, "scenes": int(os.environ.get("FAKE_SCENES", "2"))}.get(k, 1)

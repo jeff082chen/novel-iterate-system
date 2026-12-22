@@ -133,5 +133,7 @@ class T(unittest.TestCase):
     def test_40_暫停深化時_已採用的改動仍會入帳(s):
         s.tick(); f = s.w / "作品/P01/進度.yaml"; d = s.st(); d["場"]["S001"].update(版=9, 末版=9, 待重驗=True); f.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False)); (s.w / "作品/P01/正文/S001/v9.md").write_text(s.text(1))
         s.assertNotEqual(s.run_("doctor").returncode, 0); s.run_("say", "暫停深化"); s.tick(); s.assertNotIn("待重驗", s.st()["場"]["S001"]); s.assertEqual(s.run_("doctor").returncode, 0)
+    def test_41_改時空與新增人物_寫進設定並驗收(s):
+        s.tick(); s.run_("say", "時空改成一九九〇年代"); s.tick(); d = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(d["premise"], "假的value欄位"); s.assertIn("驗收：達成", s.reply(1)); s.assertTrue(list((s.w / "作品/P01/審核").glob("I0001-設定變更.yaml")))
 
 if __name__ == "__main__": unittest.main()
