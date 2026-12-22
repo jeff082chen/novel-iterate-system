@@ -99,5 +99,29 @@ class T(unittest.TestCase):
     def test_19_每日檢查(s): s.tick(); s.assertEqual(s.run_("doctor").returncode, 0)
     def test_20_切換後對舊專案下指令_核准仍綁定原專案(s):
         s.tick(); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.run_("say", "切換專案 P02"); s.run_("say", "核准 P01 A01 v1"); s.tick(2); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "已核准")
+    def test_30_壞輸出不會被重用_連續失敗會停(s):
+        s.tick(9); a = s.st(); n = s.calls(); o = s.tick(FAKE_BAD="1"); s.assertIn("缺少正文標籤", o); s.assertEqual(s.st()["場"], a["場"]); s.tick(FAKE_BAD="1"); s.tick(FAKE_BAD="1"); s.assertGreaterEqual(s.calls(), n + 3)
+        n = s.calls(); s.assertIn("連續失敗 3 次", s.tick(FAKE_BAD="1")); s.assertEqual(n, s.calls())
+        (s.w / "系統/執行/失敗.json").unlink(); s.tick(); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "待作者審閱")
+    def test_31_額度用盡時_前面的自然語言不擋住固定指令(s):
+        s.tick(); s.cfg(月上限_USD=0.0001); s.run_("say", "S001 那場請改短一點"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertEqual(s.st()["篇"]["A01"].get("核准版"), 1)
+    def test_32_全部暫停時不解讀自然語言_恢復後才處理(s):
+        s.tick(); s.run_("say", "全部暫停"); s.tick(); n = s.calls(); s.run_("say", "S001 那場請改短一點"); s.tick(); s.assertEqual(n, s.calls())
+        s.run_("say", "恢復"); s.tick(); s.assertGreater(s.calls(), n); s.assertTrue(list((s.w / "系統/指令").glob("I0003.yaml")))
+    def adopted(s):
+        s.tick(20); s.tick(200, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); xs = [x for x in s.st()["深化"] if x["狀態"] == "採用"]; s.assertGreater(len(xs), 1); return xs
+    def text(s, v): return (s.w / f"作品/P01/正文/S001/v{v}.md").read_text()
+    def test_33_還原最後一項_回到改動前(s):
+        x = max(s.adopted(), key=lambda x: x["版"]); s.assertEqual(x["版"], s.st()["場"]["S001"]["版"]); s.run_("say", "暫停深化"); s.run_("say", f"還原 {x['編號']}"); s.tick(2)
+        s.assertIn("已還原", s.reply(2)); s.assertEqual(s.text(s.st()["場"]["S001"]["版"]), s.text(x["原版"])); s.run_("say", f"還原 {x['編號']}"); s.tick(1); s.assertIn("已拒絕", s.reply(3))
+    def test_34_還原較早的一項_交改稿者只撤這項並驗收(s):
+        x = min(s.adopted(), key=lambda x: x["版"]); s.run_("say", "暫停深化"); s.run_("say", f"還原 {x['編號']}"); s.tick(2); s.assertIn("執行中", s.reply(2)); s.assertEqual(s.st()["場"]["S001"]["狀態"], "待改"); s.tick(); s.assertIn("驗收：達成", s.reply(2))
+    def test_35_作者親手寫的句子_迭代不得改掉(s):
+        s.tick(); f = s.w / "作品/P01/正文/S001/v1.md"; f.write_text(f.read_text() + "這一句是作者親手加上去的。\n"); s.tick(300, FAKE_DEEP="1", FAKE_BETTER_NEW="1")
+        s.assertIn("作者親手加上去", s.text(s.st()["場"]["S001"]["版"])); s.assertTrue(s.st()["場"]["S001"]["作者句"])
+    def test_36_附寫規則後中斷_重做不會寫兩次(s):
+        s.run_("say", "以後所有作品都不要寫下雨"); s.tick(1, NOV_CRASH="before_commit"); s.tick(1); s.assertEqual((s.w / "作者/規則/全域.md").read_text().count("不要寫下雨"), 1)
+    def test_37_作者要求的改動_成為新的漂移基準(s):
+        s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); sc = s.st()["場"]["S001"]; s.assertEqual(sc["基準版"], sc["版"])
 
 if __name__ == "__main__": unittest.main()

@@ -21,7 +21,10 @@ class Stop(Exception):
     """可預期的停止（額度、等待作者、技術故障）。訊息會寫進狀況檔。"""
 
 
-class _D(yaml.SafeDumper):
+_L, _B = getattr(yaml, "CSafeLoader", yaml.SafeLoader), getattr(yaml, "CSafeDumper", yaml.SafeDumper)      # 有 C 版就用，快十倍
+
+
+class _D(_B):
     pass
 
 
@@ -88,7 +91,7 @@ class WS(Deep):
     # ---------- 檔案與交易 ----------
     def p(self, *a): return self.root.joinpath(*a)
     def rd(self, *a): f = self.p(*a); return f.read_text() if f.exists() else ""
-    def y(self, *a): return yaml.safe_load(self.rd(*a) or "null") or {}
+    def y(self, *a): return yaml.load(self.rd(*a) or "null", _L) or {}
 
     def wr(self, path, text):
         f = self.p(path); f.parent.mkdir(parents=True, exist_ok=True)
@@ -164,7 +167,9 @@ class WS(Deep):
                 pid, sid, _ = m.groups(); text = self.rd(path); self.git("checkout", "--", path)
                 st = self.y(f"作品/{pid}/進度.yaml"); sc = st["場"][sid]; sc["末版"] += 1; v = sc["末版"]
                 self.wr(f"作品/{pid}/正文/{sid}/v{v}.md", text)
-                sc.update(版=v, 狀態="待複核", 作者親改=True, 需漣漪=True); self.reopen(st, sid); self.wy(f"作品/{pid}/進度.yaml", st)
+                was = self.norm(self.text(pid, st, sid)); mine = [x.strip() for x in re.split(r"(?<=[。！？」\n])", text) if len(self.norm(x)) >= 4 and self.norm(x) not in was]
+                sc["作者句"] = [x for x in sc.get("作者句", []) if self.norm(x) in self.norm(text)] + mine
+                sc.update(版=v, 狀態="待複核", 作者親改=True, 需漣漪=True, 基準版=v, 未驗漂移=0); self.reopen(st, sid); self.wy(f"作品/{pid}/進度.yaml", st)
                 self.log(f"作者親改 {sid}，存為 v{v}")
         if self.dirty(): self.commit("納入作者的變更")
 
@@ -233,7 +238,8 @@ class WS(Deep):
             blank = lambda x: ("查無" if "查無" in x["enum"] else x["enum"][-1]) if "enum" in x else {k: blank(v) for k, v in x["properties"].items()} if x["type"] == "object" else [] if x["type"] == "array" else ""
             val = blank(schema)
         elif j.get("is_error") or not val: raise Stop(f"模型回報錯誤（{role} {tag}）：{str(j.get('result'))[:200]}")
-        out.write_text(json.dumps({"value": val}, ensure_ascii=False, indent=1))
+        if not schema and "<正文>" in system and not re.search("<正文>.*</正文>", val, re.S): raise Stop(f"輸出缺少正文標籤（{role} {tag}），原始回應已保留，下一輪重新呼叫")
+        out.write_text(json.dumps({"value": val}, ensure_ascii=False, indent=1))      # 只有合格的輸出才能重用，否則會永遠取回同一份壞結果
         self.log(f"  · {role} {tag} {j['total_cost_usd']:.3f} USD {round((now()-t0).total_seconds())}s")
         if os.environ.get("NOV_CRASH") == "after_call": os._exit(9)
         return val, key
@@ -311,9 +317,13 @@ class WS(Deep):
         raise KeyError(role)
 
     # ---------- 決定下一步（純程式，不花錢） ----------
+    FIXED = re.compile(r"暫停深化|恢復深化|暫停創作|全部暫停|恢復|繼續|切換專案\s*P\d+|P\d+\s*改?用試筆\s*[123]|確認\s*D\d+|核准\s*P\d+\s*A\d+\s*v\d+|還原\s*X\d+|X\d+\s*改回去")
+
     def next(self):
         s = self.y("系統/狀態.yaml"); new = self.unread()
-        if new: return ("指令", new[0])
+        easy = next((x for x in new if self.FIXED.fullmatch(x[1])), None)      # 固定格式不必等前面的自然語言，額度用盡時才不會被擋住
+        if easy: return ("指令", easy)
+        if new and s["模式"] != "全部暫停": return ("指令", new[0])
         if s["模式"] != "運作": return ("等待", f"作者設定為「{s['模式']}」")
         pid = s["作用專案"]
         if not pid: return ("等待", "沒有作用中的專案")
@@ -350,13 +360,19 @@ class WS(Deep):
     def tick(self, n):
         self.lock(); self.recover(); why = ""
         for _ in range(n):
-            t = self.next()
+            t = self.next(); f = self.p("系統/執行/失敗.json"); bad = json.loads(f.read_text()) if f.exists() else {}
             if t[0] == "等待": why = t[1]; break
+            if bad.get("步") == str(t) and bad["次"] >= 3 and now().timestamp() - bad["時"] < 6 * 3600:
+                why = f"「{t[0]}」連續失敗 {bad['次']} 次，六小時後再試；最近一次：{bad['因']}"; break
             try:
                 with self.step("　".join(map(str, t[:1] + tuple(x[0] if isinstance(x, tuple) else str(x) for x in t[1:])))):
                     getattr(self, "do_" + {"指令": "instr", "規劃": "plan", "校準": "calib", "寫": "write", "檢": "review", "改": "revise", "複核": "recheck",
                                            "入帳": "record", "送審": "package", "驗收": "accept", "考據": "research", "巡迴": "lens", "考據規劃": "planresearch", "深化": "deep", "深化考據": "deepresearch", "漂移": "drift", "找對標": "findbench"}[t[0]])(*t[1:])
-            except Stop as e: why = str(e); self.log("停止：" + why); break
+                f.unlink(missing_ok=True)
+            except Stop as e:
+                why = str(e); self.log("停止：" + why)
+                if "額度" not in why and "前提" not in why: f.write_text(json.dumps({"步": str(t), "次": bad.get("次", 0) % 3 + 1 if bad.get("步") == str(t) else 1, "時": now().timestamp(), "因": why[:200]}, ensure_ascii=False))
+                break
         self.render(wait=why)
         if self.dirty(): self.commit("更新狀況")
         print("本輪結束：" + (why or "達到本輪任務數"))
@@ -485,6 +501,8 @@ class WS(Deep):
         if adopt: sc["版"] = v
         sc["狀態"] = state; return v
 
+    def broke(self, sc, new): return [x for x in sc.get("作者句", []) if self.norm(x) not in self.norm(new)]      # 作者親手寫的句子，除非作者要求，不得被改掉
+
     def ask(self, st, sid, r):
         """把寫手列出的待查問題排進考據佇列。"""
         for q in [re.sub(r"^[-・\d.、\s]+", "", x).strip() for x in self.tagged(r, "待查").splitlines()][:2]:
@@ -558,12 +576,13 @@ class WS(Deep):
 
     def do_revise(self, pid, sid):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; old = self.text(pid, st, sid); goals = "\n".join(f"{i}. {g}" for i, g in enumerate(sc["目標"], 1))
-        keep = "\n".join(f"- {x}" for x in sc.get("保留", [])); build = lambda: self.pack("改稿者", pid, st, sid, text=old, goals=goals, keep=keep); b = build(); k = sha(str(b))
+        keep = "\n".join(f"- {x}" for x in sc.get("保留", []) + sc.get("作者句", [])); build = lambda: self.pack("改稿者", pid, st, sid, text=old, goals=goals, keep=keep); b = build(); k = sha(str(b))
         r, _ = self.call("改稿者", b, None, f"{sid} 第{sc['改輪']+1}次", sample=sc["改輪"]); self.fresh(build, k); new = self.tagged(r, "正文")
         w, why, d = self.duel(pid, st, sid, old, new, goals); solved = all(x in ("已解決", "不適用") for x in d["新稿已解決"])
         lost = [x for x in sc.get("保留", []) if self.norm(x) not in self.norm(new)]
-        by_author = bool(sc.get("指令")); take = w == "新" or (solved and (w == "平手" or by_author))
+        by_author = bool(sc.get("指令")); take = (w == "新" or (solved and (w == "平手" or by_author))) and (by_author or not self.broke(sc, new))
         v = self.save_version(pid, st, sid, new, self.tagged(r, "回應"), "待複核", adopt=take)
+        if take: sc.update(基準版=v, 未驗漂移=0)              # 作者要求與必改修正不能被之後的漂移檢查撤掉
         self.wy(P + f"審核/{sid}-比較-v{v}.yaml", {"採用": take, "結果": w, **d, "未保住的句子": lost, "目標": sc["目標"]}); sc["改輪"] += 1
         if not take and sc["改輪"] < self.cfg["同一問題改稿輪數"]: sc["狀態"] = "待改"
         elif not take: sc.setdefault("殘留", []).extend(sc["目標"]); sc["目標"] = []; sc["狀態"] = "待入帳"
@@ -670,6 +689,17 @@ class WS(Deep):
             for s_ in redo: st["場"][s_].update(狀態="待寫", 目標=[], 改輪=0); self.reopen(st, s_)
             self.reopen(st, first); st["規劃待辦"] = [x for x in st["規劃待辦"] if x != "聲音對齊"] + ["聲音對齊"]; self.wy(f, st)
             return say(f"改用試筆 {n}〈{v['name']}〉。第一場換成該版本，另有 {len(redo)} 場要重寫，舊版本都保留。")
+        if m := re.fullmatch(r"(?:還原\s*)?(X\d+)(?:\s*改回去)?", raw):
+            pid = ins["專案"]; f = f"作品/{pid}/進度.yaml"; st = self.y(f); x = next((x for x in st.get("深化", []) if x["編號"] == m[1]), None)
+            if not x or x["狀態"] != "採用": return say(f"{m[1]} 不存在，或目前沒有採用。", "已拒絕")
+            sid = x["場"]; sc = st["場"][sid]; old, new = self.text(pid, st, sid, x["原版"]), self.text(pid, st, sid, x["版"]); x["狀態"] = "作者還原"
+            if sc["版"] == x["版"]:
+                v = self.save_version(pid, st, sid, old, f"作者還原 {m[1]}", "待複核"); sc.update(基準版=v, 未驗漂移=0, 需漣漪=True); self.reopen(st, sid); self.wy(f, st)
+                return say(f"{m[1]} 已還原，{sid} 回到改動前的內容。")
+            import difflib; cut = lambda t: re.split(r"(?<=[。！？」\n])", t); d = "\n".join(l for l in difflib.unified_diff(cut(old), cut(new), n=0, lineterm="") if l.strip() and l[:2] not in ("--", "++", "@@"))
+            goal = f"撤回先前的一項改動，其後的其他改動保留。那次改動是（＋為加入，－為刪去）：\n{d}"
+            ins["項目"] = [{"type": "改正文", "quote": raw, "goal": goal, "done_when": "上述改動已不在正文裡，其他文字不變"}]; ins["場"] = self.assign(pid, st, iid, [(sid, goal, "")], raw); self.wy(f, st)
+            return say(f"{m[1]} 之後 {sid} 還有別的改動，改由改稿者只撤回這一項，完成後驗收。", "執行中")
         if m := re.fullmatch(r"確認\s*(D\d+)", raw):
             f = f"作品/{ins['專案']}/進度.yaml"; st = self.y(f); d = next((d for d in st["決策"] if d["編號"] == m[1]), None)
             if not d: return say(f"找不到 {m[1]}。", "已拒絕")
@@ -699,7 +729,8 @@ class WS(Deep):
         for it in v["items"]:
             if self.norm(it["quote"]) not in self.norm(raw): notes.append(f"（略過一項：引用與你的原話不符）"); continue
             if it["type"] == "常設規則":
-                f = "作者/規則/全域.md" if it["scope"] == "全域" else f"作者/規則/{pid}.md"; self.wr(f, self.rd(f).rstrip("\n") + f"\n- {it['quote'].strip()}（{iid}）\n")
+                f = "作者/規則/全域.md" if it["scope"] == "全域" else f"作者/規則/{pid}.md"; line = f"- {it['quote'].strip()}（{iid}）"
+                if line not in self.rd(f): self.wr(f, self.rd(f).rstrip("\n") + f"\n{line}\n")      # 回滾會保住規則檔，重做時不能再附一次
                 notes.append(f"已加入{'全域' if it['scope'] == '全域' else '本作'}規則：「{it['quote'].strip()}」")
             elif it["type"] == "改正文":
                 hit += self.assign(pid, st, iid, [(x, it["goal"], "") for x in it["scenes"]], raw); notes.append(f"安排修改 {'、'.join(it['scenes'])}：{it['goal']}")
@@ -832,7 +863,7 @@ def report(ws):
     for pd in sorted(ws.p("作品").glob("P*")):
         st = ws.y("作品", pd.name, "進度.yaml"); words += sum(len(ws.norm(ws.text(pd.name, st, x))) for x in st["順序"] if st["場"][x]["版"])
         for f in (pd / "審核").rglob("*.yaml"):
-            v = yaml.safe_load(f.read_text())
+            v = yaml.load(f.read_text(), _L)
             c["引文不實剔除"] += len(v.get("引文不實而剔除", []))
             for i in v.get("查核", []): c["查核" + i["severity"]] += 1
             for i in (v.get("冷讀") or v).get("issues", []) if "keep_reading" in (v.get("冷讀") or v) else []: c["閱讀" + i["severity"]] += 1

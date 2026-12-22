@@ -68,7 +68,8 @@ class Deep:
         if any(x.get("深化") and "結果" not in x for x in st.get("待查", [])): return ("深化考據", pid)
         batch = {}
         for x in st.get("深化", []):                      # 不同場景可以同時改；同一場一次只改一項
-            if x["狀態"] == "待做" and x["場"] not in batch and len(batch) < many: batch[x["場"]] = x["編號"]
+            near = {st["順序"][i] for b in batch for i in range(max(0, st["順序"].index(b) - 1), st["順序"].index(b) + 2) if i < len(st["順序"])}
+            if x["狀態"] == "待做" and x["場"] not in near and len(batch) < many: batch[x["場"]] = x["編號"]      # 相鄰場不同批，否則首尾會接著舊稿寫
         if batch: return ("深化", pid, "、".join(batch.values()))
         for s in self.done_scenes(st):
             if st["場"][s].get("未驗漂移", 0) >= self.cfg["幾次採用後檢查漂移"]: return ("漂移", pid, s)
@@ -95,7 +96,9 @@ class Deep:
 
     def do_lens(self, pid, lens, unit):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); ids = self.units(pid, st, lens)[unit]; role, _, kind = LENS[lens]
-        r = st.setdefault("巡迴", {}).setdefault(f"{lens}:{unit}", {"次": 0, "空手": 0}); n = r["次"]; new = []; full = self.marked(pid, st, ids); past = ("這個鏡頭以前提過的", self.past(st, lens, ids))
+        r = st.setdefault("巡迴", {}).setdefault(f"{lens}:{unit}", {"次": 0, "空手": 0}); n = r["次"]
+        if r.get("場數", 0) < len(ids): r.update(重置於=n, 空手=0)          # 又寫了新場景，次數上限重新起算
+        new = []; full = self.marked(pid, st, ids); past = ("這個鏡頭以前提過的", self.past(st, lens, ids))
         have = lambda q, t=full: len(self.norm(q)) >= 3 and self.norm(q) in self.norm(t)
         ask = lambda blocks, sch: self.call(role, blocks, DEEP_SCHEMA[sch], f"{lens}{unit}#{n+1}", sample=n)[0]
         if lens == "重讀":
@@ -176,7 +179,7 @@ class Deep:
         mats = "\n".join(f"- {k['問題']}\n  {k['answer']}（適用：{k['valid_for']}）" for k in (self.y(f"共用/考據/{m}.yaml") for m in x["材料"]))
         return [("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
                 ("下一場的開頭", self.text(pid, st, nx)[:800] if nx else ""), ("作者規則", self.rules(pid)), ("此時不能說破", c.get("must_not_reveal", "")), ("考據材料", mats), ("原稿", self.text(pid, st, sid)),
-                ("必須保留", "\n".join("- " + k for k in sc.get("保留", []))), ("目標", x["目標"])]
+                ("必須保留", "\n".join("- " + k for k in sc.get("保留", []) + sc.get("作者句", []))), ("目標", x["目標"])]
 
     def do_deep(self, pid, xids):
         """平行改多場、平行比較；結果回來後再依序寫入狀態。"""
@@ -195,7 +198,7 @@ class Deep:
             sid = x["場"]; sc = st["場"][sid]
             if not dl: x.update(狀態="未採用", 理由="改稿者認為照做會變差，交回原稿"); continue
             w, why, d = dl; solved = d.get("達成檢查") == "已解決"
-            take = w == "新" or (w == "平手" and solved and x["類"] != "觀感")      # 觀感類一定要贏；結構與材料類打平且達成目標即可
+            take = not self.broke(sc, new) and (w == "新" or w == "平手" and solved and x["類"] != "觀感")      # 觀感類一定要贏；結構與材料類打平且達成目標即可
             x["原版"] = sc["版"]; v = self.save_version(pid, st, sid, new, note, "完成", adopt=take); x.update(狀態="採用" if take else "未採用", 版=v, 勝出=w == "新", 理由=why[:300])
             self.wy(P + f"審核/{sid}-深化-{x['編號']}.yaml", {"採用": take, "結果": w, **d, "未保住的句子": [q for q in sc.get("保留", []) if self.norm(q) not in self.norm(new)], "目標": x["目標"]})
             if not take: continue
@@ -213,7 +216,10 @@ class Deep:
         """每次都小勝，累積起來仍可能變差。隔幾次採用就拿現行版和基準版直接比。"""
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; base = sc.get("基準版", 1); w, why, d = self.duel(pid, st, sid, self.text(pid, st, sid, base), self.text(pid, st, sid), "")
         self.wy(P + f"審核/{sid}-漂移-v{base}對v{sc['版']}.yaml", {"基準版": base, "現行版": sc["版"], "採用": w != "舊", "結果": w, **d})
-        if w == "舊": sc.update(版=base, 狀態="待入帳"); self.log(f"  漂移：{sid} 退回 v{base}")
+        if w == "舊":
+            for x in st.get("深化", []):
+                if x["場"] == sid and x["狀態"] == "採用" and x["版"] > base: x.update(狀態="未採用", 理由="漂移檢查退回")
+            sc.update(版=base, 狀態="待入帳"); self.log(f"  漂移：{sid} 退回 v{base}")
         else: sc["基準版"] = sc["版"]
         sc["未驗漂移"] = 0; self.wy(P + "進度.yaml", st)
 

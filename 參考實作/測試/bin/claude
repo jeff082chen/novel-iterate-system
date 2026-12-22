@@ -41,5 +41,6 @@ def gen(s, k=""):
     return f"假的{k}欄位"
 n_ = max([int(x) for x in re.findall(r"深(\d+)", user)] or [0]) + 1 if "寫得更好" in sysp else 0
 v = gen(sc) if sc else f"<正文>\n{'深%d ' % n_ if n_ else ''}第{h}場的正文第一句話。後面還有別的內容。\n</正文>\n<旁註>無</旁註><回應>已改</回應><待查>{'某條鐵路支線在二〇二三年是否仍有營運？' if os.environ.get('FAKE_ASK') else ''}</待查>"
+if not sc and os.environ.get("FAKE_BAD"): v = "忘了加標籤的輸出"
 print(json.dumps({"is_error": False, "result": v if not sc else "", "structured_output": v if sc else None, "total_cost_usd": 0.01,
                   "usage": {"input_tokens": 10, "output_tokens": 10}}, ensure_ascii=False))
