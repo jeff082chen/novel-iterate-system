@@ -66,6 +66,7 @@ SCHEMA = {
             arcs=L(S(who=T, change=T, steps=L(T)))),
     "場景": S(scenes=L(S(**CARD)), decisions=L(S(claim=T, why=T, alternative=T, high_cost=B))),
     "校準": S(updates=L(S(scene=T, field=E(*CARD), value=T, reason=T)), note=T),
+    "章前校準": S(updates=L(S(scene=T, field=E(*CARD), value=T, reason=T)), later=L(T), note=T),
     "查核": S(issues=L(S(kind=E("規則", "設定", "時間", "物件", "認知", "承接", "計畫"), severity=E("必改", "建議"),
                        quote=T, basis=T, basis_source=T, note=T, maybe_intentional=B))),
     "冷讀": S(one_line=T, keep_reading=E("會", "勉強", "不會"), keep=L(T),
@@ -74,7 +75,7 @@ SCHEMA = {
             solved_b=E("已解決", "部分", "未解決", "不適用"), flaws_a=L(S(quote=T, note=T)), flaws_b=L(S(quote=T, note=T))),
     "記錄": S(summary=T, end_state=T, entries=L(S(kind=E("事實", "說法", "認知", "物件", "承諾", "異狀"),
                                               who=L(T), content=T, known_by=L(T), quote=T))),
-    "改規劃": S(setting_updates=L(S(field=E("premise", "setting", "timespan", "title"), value=T)), new_characters=L(PERSON),
+    "改規劃": S(renames=L(S(old=T, new=T)), setting_updates=L(S(field=E("premise", "setting", "timespan", "title"), value=T)), new_characters=L(PERSON),
              relation_updates=L(S(a=T, b=T, a_to_b=T, b_to_a=T)),
              character_updates=L(S(name=T, field=E("nature", "basics", "want", "traits", "speech"), value=T)),
              origin_updates=PEOPLE_SCHEMA["角色起點"]["properties"]["people"], part_titles=L(S(id=T, title=T)), bible_updates=L(S(**ENTRY)), arc_updates=L(S(who=T, change=T, steps=L(T))),
@@ -147,9 +148,10 @@ class WS(Author, Deep, Bible, People, Density):
 
     AUTHOR = re.compile(r"作者/(收件匣\.md|規則/)")   # 只有作者會改的位置；任何回滾都不得碰
 
-    def touched(self):
-        """系統只新增正文檔，從不修改既有的；既有正文檔有變動，一定是作者改的。"""
-        return [l[3:].strip('"') for l in self.dirty().splitlines() if "M" in l[:2] and re.match(r"作品/P\d+/正文/S\d+/v\d+\.md$", l[3:].strip('"'))]
+    def touched(self, only=""):
+        """系統只新增正文檔，從不修改既有的；既有正文檔有變動，一定是作者改的。最新正文檔有變動而不是這一步寫的，也是。"""
+        g = [l[3:].strip('"') for l in self.dirty().splitlines() if "M" in l[:2]]
+        return [x for x in g if x.startswith(only) and (re.match(r"作品/P\d+/正文/S\d+/v\d+\.md$", x) or x.startswith("小說/") and x not in self.mine)]
 
     def rollback(self):
         """退回上次提交，但保住作者在執行期間寫下的東西。"""
@@ -277,6 +279,10 @@ class WS(Author, Deep, Bible, People, Density):
 
     def intake(self):
         """每一步之前都跑一次：作者隨時可能正在改檔案。"""
+        for l in self.git("-c", "core.quotepath=off", "status", "--porcelain", "--", "小說").splitlines():
+            path = l.strip()[1:].strip().strip('"')
+            if "M" in l[:2]:
+                new = self.rd(path); self.git("checkout", "--", path); t = self.edited_novel(path, self.rd(path), new); self.log(f"作者改了 {path}" + ("：" + t if t else "")); self.wy("系統/狀態.yaml", {**self.y("系統/狀態.yaml"), "提醒": t})
         for l in self.dirty().splitlines():
             path = l[3:].strip('"'); m = re.match(r"作品/(P\d+)/正文/(S\d+)/v(\d+)\.md$", path)
             if m and l[:2].strip() == "M":   # 作者直接改了正文：另存為新版本，原版還原
@@ -561,6 +567,11 @@ class WS(Author, Deep, Bible, People, Density):
             if a["狀態"] == "待作者審閱" and not a.get("核准版"): blocked = blocked or f"{pid}-{aid}-v{a['送審版']}"
         return self.iterate(pid, st, (f"{blocked} 等作者審閱；" if blocked else ""))
 
+    def must_read(self, pid, st, sid):
+        """寫 sid 之前，作者要先看到哪一場。"""
+        o = st["順序"]; g = self.layout(st)[st["場"][sid]["章"]]; k = self.y(f"作品/{pid}/作品.yaml").get("參與", "放手")
+        return None if k not in ("逐章", "逐場") else o[o.index(sid) - 1] if k == "逐場" else o[o.index(g[0]) - 1] if o.index(g[0]) else None
+
     def gate(self, pid, st, sid):
         """作者要的參與程度。sid 是準備開寫的場；None 是規劃階段。回傳要等什麼，不必等就 None。"""
         m = self.y(f"作品/{pid}/作品.yaml"); k = m.get("參與", "放手"); todo = st["規劃待辦"]
@@ -570,7 +581,7 @@ class WS(Author, Deep, Bible, People, Density):
             wait = [d["編號"] for d in st["決策"] if d["狀態"] == "系統暫定" and d["high_cost"]]
             return f"開寫前有 {len(wait)} 項影響全書的決定等你點頭：說「確認 {wait[0]}」或直接講要改成什麼（{'、'.join(wait)}，內容在 意見與決策.md）" if wait and todo[0] == "試筆" else None
         if k not in ("逐章", "逐場") or not self.before(st, sid): return None
-        o = st["順序"]; g = self.layout(st)[st["場"][sid]["章"]]; need = o[o.index(sid) - 1] if k == "逐場" else o[o.index(g[0]) - 1] if o.index(g[0]) else None
+        o = st["順序"]; need = self.must_read(pid, st, sid)
         if need and (m.get("讀到") not in o or o.index(m["讀到"]) < o.index(need)): return f"{self.spot(st, need)}寫好了，照你的設定停下來等你看。看完說「讀到 {self.spot(st, need) if k == '逐場' else self.spot(st, need).split('章')[0] + '章'}」，或直接說意見"
         return None
 
@@ -618,15 +629,18 @@ class WS(Author, Deep, Bible, People, Density):
         self.wy(f"作品/{pid}/進度.yaml", {"規劃待辦": ["開案", "定位", "設定集", "角色起點", "篇章"], "篇": {}, "章": {}, "順序": [], "場": {}, "已校準章": [], "決策": []})
         s = self.y("系統/狀態.yaml"); s["作用專案"] = s["作用專案"] or pid; self.wy("系統/狀態.yaml", s); self.commit(f"建立 {pid}")
 
+    @staticmethod
+    def decide(st, ds):
+        top = max([int(x["編號"][1:]) for x in st["決策"]] or [0])      # 先算好再加，編號才不會跳號或重複
+        st["決策"].extend([{"編號": f"D{top+i:02d}", "狀態": "系統暫定", **d} for i, d in enumerate(ds, 1)])
+
     def do_plan(self, pid, what):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); meta = self.y(P + "作品.yaml")
         base = [("作者的構想", meta["構想原文"]), ("作者規則", self.rules(pid)), ("可參考的偏好", self.prefs(pid)), self.bible(pid, st, full=True)]; todo = st["規劃待辦"]
         cur = self.rd(P + "設定.yaml"); k = meta.get("開案")
         if k and what in ("定位", "設定集", "篇章"): d = k["directions"][k["pick"] - 1]; base = base + [("採用的方向", f"{d['name']}\n前提：{d['premise']}\n時空：{d['setting']}\n人物：{d['people']}\n開頭：{d['opening']}")]
         if what in ("開案", "定位"): base = base + [("其他作品已經用過的（人物的職業、性情組合、習慣、祕密、常看錯的事、面對難處的方式、帶動劇情的手法都要避開，換個名字或換個東西也算重複）", self.elsewhere(pid))]
-        def dec(ds):
-            top = max([int(x["編號"][1:]) for x in st["決策"]] or [0])      # 先算好再加，編號才不會跳號或重複
-            st["決策"].extend([{"編號": f"D{top+i:02d}", "狀態": "系統暫定", **d} for i, d in enumerate(ds, 1)])
+        dec = lambda ds: self.decide(st, ds)
         if what == "開案":
             v, _ = self.call("規劃師", base + [("這次要交的", "開案摘要。given：構想裡作者已經講定的事，逐條，不要加料。suggested：作者沒講、你建議怎麼定的事（主角人數、篇幅、時間長短、敘述角度、幽默或緊張的來源、世界的規則），各附理由。free：留給寫作過程自由發展的事。ask：答案會讓整本書不一樣、而從構想猜不出來的問題，最多三題，default 寫作者沒回答時你會怎麼做；猜得出來就不要問。directions：二到三個差異明顯的初始方向，都要符合作者的構想；opening 用三到五句寫開頭實際發生的事，differs 寫和其他方向差在哪一個根本的選擇。pick 填你最推薦的是第幾個，從 1 起算。avoid：和其他作品可能撞在一起、這次要避開的寫法，沒有就空。")], SCHEMA["開案"], what)
             v["pick"] = min(max(1, v["pick"]), len(v["directions"])); meta["開案"] = v; self.wy(P + "作品.yaml", meta); self.brief_page(pid, v)
@@ -742,11 +756,18 @@ class WS(Author, Deep, Bible, People, Density):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); todo = [s for s in st["順序"] if st["場"][s]["章"] == ch and st["場"][s]["狀態"] == "待寫"]
         first = todo[0]; done = "\n".join(f"{s}：{self.y(P + f'帳本/{s}.yaml').get('summary', '')}" for s in self.before(st, first))
         everyone = [c["name"] for c in self.y(P + "設定.yaml")["characters"]]
-        v, _ = self.call("規劃師", [("作者規則", self.rules(pid)), self.bible(pid, st, full=True), ("人物", self.cast(pid)), self.arcs(pid, st), self.minds(pid, st, first, cap=8000), self.density_block(pid, st), ("已寫出的情節", done), ("帳本", self.facts(pid, st, first, everyone)), *self.extra("規劃師", pid, st),
-            ("即將開寫的場景卡", "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in todo)),
-            ("這次要交的", "比對實際寫出的內容、設定集與即將開寫的場景卡。只有在卡片和已寫內容或設定集牴觸、或已寫內容讓某個安排不再合理時才更新，地點與移動時間、人物弧線走到哪裡、每個人知道什麼與相信什麼（角色檔）也要對得上；作者設了疏密目標時，裝得太滿的卡片把次要的事移走或刪掉；不需要改就交空清單。present 用頓號分隔。")], SCHEMA["校準"], ch)
-        for u in v["updates"]:
-            if u["scene"] in todo: self.patch_card(pid, u["scene"], u["field"], u["value"], u["reason"])
+        for n in range(2):      # 疏密第一次沒有調到位，再調一次
+            load, off = self.plan_load(pid, st, todo)
+            if n and not off: break
+            v, _ = self.call("規劃師", [("作者規則", self.rules(pid)), self.bible(pid, st, full=True), ("人物", self.cast(pid)), self.arcs(pid, st), self.minds(pid, st, first, cap=8000), self.density_block(pid, st), ("已寫出的情節", done), ("帳本", self.facts(pid, st, first, everyone)), *self.extra("規劃師", pid, st),
+                ("即將開寫的場景卡", "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in todo)), ("每張卡片裝了多少事", load),
+                ("這次要交的", "比對實際寫出的內容、設定集與即將開寫的場景卡。只有在卡片和已寫內容或設定集牴觸、或已寫內容讓某個安排不再合理時才更新，地點與移動時間、人物弧線走到哪裡、每個人知道什麼與相信什麼（角色檔）也要對得上；不需要改就交空清單。present 用頓號分隔。\n「每張卡片裝了多少事」標「超出」的場一定要重寫 happens：留下對這一場最重要的幾件，件數照作者要的，拿掉的事不要換個說法塞回去，空出來的篇幅寫反應、閒聊和手上正在做的事。標「不足」的，先把 length 縮短到裝得下這些事就好，仍不夠再加進從既有的人物、線與設定長出來的事，不要另開新的大事件，也不要為了件數把一件事拆成幾件。拿掉的事，這一章後面有場裝得下就移過去，其餘列進 later，一件一句；完全不需要了就不列。")], SCHEMA["章前校準"], ch, sample=n)
+            for u in v["updates"]:
+                if u["scene"] in todo: self.patch_card(pid, u["scene"], u["field"], u["value"], u["reason"])
+            later = [x.strip() for x in v["later"] if x.strip()] if "　超出" in load else []; nxt = next((s for s in st["順序"] if st["場"][s]["狀態"] == "待寫" and s not in todo), None)
+            if later and nxt: st.setdefault("寫前提醒", {}).setdefault(nxt, []).append("照作者要的步調從前面移過來、還沒交代的事，裝得下再寫：" + "；".join(later))
+            elif later: self.decide(st, [{"claim": f"照你要的步調，{pid} {ch} 有 {len(later)} 件原本安排的事放不下，後面也沒有場次，先不寫", "內容": later, "why": "場次裝滿了", "alternative": "想看是哪幾件、想留哪一件，直接說，可以多加一場", "high_cost": False}])
+            if not load: break
         st["已校準章"].append(ch); self.wy(P + "進度.yaml", st)
 
     def patch_card(self, pid, sid, field, value, reason, moving=False):
@@ -979,14 +1000,17 @@ class WS(Author, Deep, Bible, People, Density):
         names = {self.y("作品", d.name, "設定.yaml").get("title"): d.name for d in self.p("作品").glob("P*")}; hit = [names[t] for t in re.findall(r"《(.+?)》", raw) if t in names]
         return hit[0] if hit and pid not in hit else pid
 
-    def fixed(self, iid, ins, raw, s):
+    def fixed(self, iid, ins, raw, s, say=None):
         """固定格式指令：純程式處理，零費用，版本不符就拒絕。"""
         full, raw = raw, self.canon(raw) if self.FIXED.fullmatch(self.canon(raw)) else raw
-        say = lambda t, z="已完成": (ins.update(狀態=z), self.reply(iid, ins, t), True)[-1]
+        say = say or (lambda t, z="已完成": (ins.update(狀態=z), self.reply(iid, ins, t), True)[-1])
         if (r := self.more_fixed(iid, ins, raw, s, say)) is not None: return r
         if raw in ("暫停深化", "恢復深化"): s["深化"] = raw == "恢復深化"; self.wy("系統/狀態.yaml", s); return say(f"已{raw}。新稿的寫作與必要檢查不受影響。")
         if raw in ("暫停創作", "全部暫停"): s["模式"] = raw; self.wy("系統/狀態.yaml", s); return say(f"已{raw}。寫「恢復」即可繼續。")
-        if re.fullmatch(r"(?:可以)?(?:恢復|繼續)(?:寫|工作|創作)?(?:了|吧)?", raw): s["模式"] = "運作"; self.wy("系統/狀態.yaml", s); return say("已恢復工作。這不代表核准任何版本。")
+        if re.fullmatch(r"(?:可以)?(?:恢復|繼續)(?:寫|工作|創作)?(?:了|吧)?", raw):
+            q = s["作用專案"]; st = q and self.y(f"作品/{q}/進度.yaml"); x = st and next((x for x in st["順序"] if st["場"][x]["狀態"] == "待寫"), None)
+            if s["模式"] == "運作" and x and self.gate(q, st, x): m = self.must_read(q, st, x); self.read_to(q, st, m); return say(f"當作你看過{self.spot(st, m)}了，接著往下寫。這不代表核准任何版本。")
+            s["模式"] = "運作"; self.wy("系統/狀態.yaml", s); return say("已恢復工作。這不代表核准任何版本。")
         if m := re.fullmatch(r"切換專案\s*(P\d+)", raw):
             if not self.p("作品", m[1]).exists(): return say(f"沒有 {m[1]} 這個專案。", "已拒絕")
             s["作用專案"] = m[1]; self.wy("系統/狀態.yaml", s); return say(f"目前專案改為 {m[1]}，原專案停在原處。")
@@ -996,8 +1020,11 @@ class WS(Author, Deep, Bible, People, Density):
             v = self.y(f"作品/{pid}/設定.yaml")["voices"][n - 1]; first = st["順序"][0]; redo = [s for s in st["順序"] if st["場"][s]["版"] and s != first]
             self.wr(f"作品/{pid}/聲音.md", f"{v['name']}\n視角：{v['pov']}\n距離：{v['distance']}\n做法：{v['how']}\n")
             self.save_version(pid, st, first, g[0].read_text().strip(), "作者選用的試筆", "待檢", why=f"{iid} 選用試筆")
+            asked = [(o["場"], i["goal"]) for g_ in sorted(self.p("系統/指令").glob("I*.yaml")) if (o := self.y("系統/指令", g_.name)).get("專案") == pid and o["狀態"] == "已完成" for i in o.get("項目", []) if i["type"] == "改正文"]      # 舊正文不要了，作者對它提過的要求還算數
+            if (rt := self.y(f"作品/{pid}/作品.yaml")).get("讀到") in redo: self.wy(f"作品/{pid}/作品.yaml", {**rt, "讀到": first})
             for s_ in redo:
-                for k in ("保留", "作者句", "殘留", "待重驗", "採用累計", "指令"): st["場"][s_].pop(k, None)
+                if (more := [q for h, q in asked if s_ in h]): c = self.card(pid, s_); c["作者要求"] = list(dict.fromkeys(c.get("作者要求", []) + more)); self.wy(f"作品/{pid}/規劃/場景/{s_}.yaml", c)
+                for k in ("保留", "作者句", "殘留", "待重驗", "採用累計", "指令", "可讀版"): st["場"][s_].pop(k, None)
                 st["場"][s_].update(狀態="待寫", 目標=[], 改輪=0); self.reopen(st, s_); self.p(f"作品/{pid}/帳本/{s_}.yaml").unlink(missing_ok=True)
             for x in st.get("深化", []):
                 if x["狀態"] == "待做": x.update(狀態="未採用", 理由="換了敘述聲音，作廢")
@@ -1047,6 +1074,7 @@ class WS(Author, Deep, Bible, People, Density):
             sc = st["場"][sid]
             if sc["版"]:
                 old = sc["目標"] if sc["狀態"] == "待改" else []
+                if sc["狀態"] == "完成": sc.setdefault("可讀版", sc["版"])
                 sc.update(狀態="待改", 目標=old + [f"（作者要求 {iid}）{goal}｜作者原話：{raw}"], 改輪=0, 指令=iid, 需漣漪=True)
                 sc.setdefault("指令前版本", {})[iid] = sc["版"]
                 if keep: sc["保留"] = sc.get("保留", []) + [keep]
@@ -1056,17 +1084,50 @@ class WS(Author, Deep, Bible, People, Density):
             hit.append(sid)
         return hit
 
+    def rename(self, pid, st, iid, pairs, back=False):
+        """人物改名：設定、規劃、帳本、角色檔、風格紀錄與正文裡的全名一次換掉。正文另存新版，紀錄改成依據新版，不必重抽。"""
+        P = f"作品/{pid}/"; names = {c["name"] for c in self.y(P + "設定.yaml").get("characters", [])}; g = [(x["old"].strip(), x["new"].strip()) for x in pairs]; ok = [(a, b) for a, b in g if a in names and b and b not in names and len(a) > 1]
+        ok += [(a, b) for a, b in g if a not in names and b and len(a) > 1 and any(a in x for x, _ in ok) and not any(a in n for n in names - {x for x, _ in ok})]      # 只叫名字的叫法；和別人撞名就不自動換
+        if back: ok = g      # 撤回改名：設定已經先換回去了
+        ok = sorted(dict(ok).items(), key=lambda x: -len(x[0]))
+        if not ok: return []
+        def swap(t):
+            for a, b in ok: t = t.replace(a, b)
+            return t
+        for s in list(st["場"]):
+            sc = st["場"][s]
+            if not sc["版"] or (t := self.text(pid, st, s)) == swap(t): continue
+            old, state = sc["版"], sc["狀態"]; new = self.save_version(pid, st, s, swap(t), "人物改名", state, why=f"{iid} 改名")
+            if state == "完成": sc.setdefault("可讀版", new)
+            if sc.get("密度", {}).get("版") == old: sc["密度"]["版"] = new
+            for k in ("可讀版", "基準版"):
+                if sc.get(k) == old: sc[k] = new
+            for f in [P + f"帳本/{s}.yaml", P + f"角色/{s}.yaml", *(str(x.relative_to(self.root)) for x in self.p(P + "風格").glob(f"*/紀錄/{s}.yaml"))]:
+                if (d := self.y(f)).get("依據版本") == old: self.wy(f, {**d, "依據版本": new})
+            if (b := self.y(P + "設定集.yaml")):
+                for e in b["條目"]: [r.update(版=new) for r in e["現況"] if r["據"] == s and r.get("版") == old]
+                for ch in b.get("維護", {}).values(): ch.update({s: new} if ch.get(s) == old else {})
+                self.wy(P + "設定集.yaml", b)
+        for f in [self.p(P + x) for x in ("設定.yaml", "設定集.yaml", "聲音.md")] + [x for d in ("規劃", "帳本", "角色", "風格") for x in self.p(P + d).rglob("*.yaml") if "參數" not in x.name]:
+            if f.exists() and (t := f.read_text()) != swap(t): self.wr(str(f.relative_to(self.root)), swap(t))
+        new = json.loads(swap(json.dumps(st, ensure_ascii=False, default=str))); st.clear(); st.update(new)
+        if back: return ok
+        self.side["改名"] = ok; g = f"作者/規則/{pid}.md"; self.wr(g, self.rd(g).rstrip("\n") + "\n" + "".join(f"- 「{a}」已經改名叫「{b}」，前面的規則提到舊名時指的是同一個人（{iid}）\n" for a, b in ok)); return ok
+
     def replan(self, pid, st, iid, it, raw):
         P = f"作品/{pid}/"; ins_new, gone_ = [], []
         written = "\n\n".join(f"{s}\n{self.text(pid, st, s)}" for s in st["順序"] if st["場"][s]["版"])[:60000]
-        v, _ = self.call("規劃師", [("設定", self.rd(P + "設定.yaml")), self.bible(pid, st, full=True), self.arcs(pid, st), self.minds(pid, st, cap=8000), self.density_block(pid, st), ("這幾場裝了什麼", self.crowd(pid, st, it["scenes"])), ("全部場景卡", "\n\n".join(f"{s}（{st['場'][s]['章']}〈{st['章'][st['場'][s]['章']]['名']}〉，{st['場'][s]['狀態']}）\n{self.card_text(pid, s)}" for s in st["順序"])),
-            ("已寫正文", written), ("作者規則", self.rules(pid)), ("這次要交的", "依作者要求更新書名、前提或時空（setting_updates，整欄重寫）、人物設定（character_updates；traits 的 value 寫成「種類：內容」，一次改一樣，內容空白就是拿掉）、故事開場前某個人記得、相信、怎麼看別人的事（origin_updates，那個人整份重寫；新人物也要有一份；開場之後才有的，改那一場的正文）、篇名（part_titles，id 填 A01 這種編號）、人物關係（relation_updates，整筆重寫）、設定集（bible_updates，整條重寫，沒有受影響的內容照抄；新增條目也用它）、人物弧線（arc_updates，整條重寫）、場景卡（改章名時，選該章任一場，field 填 chapter，value 填新章名），需要新人物才用 new_characters，並列出已寫正文中必須改的場景（rewrite）與各自的修改目標。"
+        v, _ = self.call("規劃師", [("設定", self.rd(P + "設定.yaml")), self.bible(pid, st, full=True), self.arcs(pid, st), ("開場前就在各人心裡的東西", self.rd(self.mp(pid, "起點"))), self.minds(pid, st, cap=8000), self.density_block(pid, st), ("這幾場裝了什麼", self.crowd(pid, st, it["scenes"])), ("全部場景卡", "\n\n".join(f"{s}（{st['場'][s]['章']}〈{st['章'][st['場'][s]['章']]['名']}〉，{st['場'][s]['狀態']}）\n{self.card_text(pid, s)}" for s in st["順序"])),
+            ("已寫正文", written), ("作者規則", self.rules(pid)), ("這次要交的", "依作者要求更新書名、前提或時空（setting_updates，整欄重寫）、人名（renames，全名一筆，只叫名字時的叫法另一筆，程式會把所有資料和正文一起換掉，不必為了換名字列 rewrite 或重寫別的欄位；只有諧音或拿名字開的玩笑會說不通的場才列進 rewrite）、人物設定（character_updates；traits 的 value 寫成「種類：內容」，一次改一樣，內容空白就是拿掉）、故事開場前某個人記得、相信、怎麼看別人的事（origin_updates，那個人整份重寫；新人物也要有一份；開場之後才有的，改那一場的正文）、篇名（part_titles，id 填 A01 這種編號）、人物關係（relation_updates，整筆重寫）、設定集（bible_updates，整條重寫，沒有受影響的內容照抄；新增條目也用它）、人物弧線（arc_updates，整條重寫）、場景卡（改章名時，選該章任一場，field 填 chapter，value 填新章名），需要新人物才用 new_characters，並列出已寫正文中必須改的場景（rewrite）與各自的修改目標。"
             "只動真的受影響的地方，kept 說明可以完整保留的部分。未寫的場景只更新場景卡，不列入 rewrite。需要新的一章用 new_chapters，id 填「新章1」這種暫時代號，after 填前一章的編號，第一章之前填空字串；放進那一章的場景，chapter 填同一個代號。需要新增場景才用 new_scenes，after 填前一場編號，chapter 填章編號。作者明說要刪、要移走或要調換順序才用 remove_scenes、move_scenes；move_scenes 的 chapter 填移過去之後屬於哪一章。把一部分事件往後移時，原來的場列進 rewrite，寫清楚拿掉什麼、空出來的篇幅寫什麼，移走的事件寫進新場景或後面的場景卡。刪場後若後文會接不上，把要補的事寫進相關場景。reason 只寫這份輸出真的改到的事與會因此消失的線索，不要宣稱做了欄位裡沒有的動作。"),
             ("作者要求", f"原話：{raw}\n要達成：{it['goal']}\n完成條件：{it['done_when']}")], SCHEMA["改規劃"], iid)
         if not st["順序"]: v.update(card_updates=[], new_chapters=[], new_scenes=[], remove_scenes=[], move_scenes=[], rewrite=[])      # 還在規劃，沒有場景可以改：改設定就好，後面的規劃會照新的排
+        done = self.rename(pid, st, iid, v["renames"]); swap = lambda t: [t := t.replace(a, b) for a, b in done][-1] if done else t
+        v = {k: x if k in ("reason", "kept") else json.loads(swap(json.dumps(x, ensure_ascii=False))) for k, x in v.items()}
         ren = {st["場"][u["scene"]]["章"]: u["value"] for u in v["card_updates"] if u["field"] == "chapter" and u["scene"] in st["場"] and not any(k in u["value"] for k in st["章"])}
         v["card_updates"] = [u for u in v["card_updates"] if u["field"] != "chapter"]      # chapter 是編號：填了新名字當作改章名，換章要走 move_scenes
         se = self.y(P + "設定.yaml"); chg = [{"對象": f"章名 {k}", "原": st["章"][k]["名"], "新": n} for k, n in ren.items()]; plan = self.y(P + "規劃/全書.yaml")
+        chg += [{"對象": "人名", "原": a, "新": b} for a, b in done]
         for k, n in ren.items():
             for a in plan["parts"]: [c.update(title=n) for c in a["chapters"] if c["title"] == st["章"][k]["名"]]
             st["章"][k]["名"] = n

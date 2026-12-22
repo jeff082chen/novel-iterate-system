@@ -52,6 +52,10 @@ def check(s):
                 for p in pieces(n.elts[1]):
                     for q in re.split(r"\n", p):
                         if len(FLAT(q)) >= 10 and FLAT(q) not in flat: out.append(f"文件少了交辦文字（{at}）：{q[:70]}")
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id.startswith("ASK") for t in n.targets):
+                for p in pieces(n.value):
+                    for q in re.split(r"\n|\{\w+\}", p):
+                        if len(FLAT(q)) >= 10 and FLAT(q) not in flat: out.append(f"文件少了交辦文字（{at}）：{q[:70]}")
             if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant): names.setdefault(n.slice.value, at)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop", "setdefault") and n.args and isinstance(n.args[0], ast.Constant): names.setdefault(n.args[0].value, at)
             if isinstance(n, ast.Dict): [names.setdefault(k.value, at) for k in n.keys if isinstance(k, ast.Constant)]

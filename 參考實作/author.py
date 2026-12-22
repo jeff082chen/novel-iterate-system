@@ -7,11 +7,10 @@ S = lambda **p: {"type": "object", "properties": p, "required": list(p), "additi
 T, B = {"type": "string"}, {"type": "boolean"}
 L = lambda x: {"type": "array", "items": x}
 E = lambda *v: {"type": "string", "enum": list(v)}
-STOPS = ("暫停創作", "全部暫停", "暫停深化", "恢復深化", "恢復")
 AUTHOR_SCHEMA = {
     "解讀": S(items=L(S(type=E("討論", "提問", "常設規則", "改正文", "改規劃或設定"), quote=T, scope=E("全域", "類型", "作品", "指定處"), scenes=L(T), goal=T, done_when=T)),
-            control=E("無", *STOPS), restore=L(S(scene=T, version=T, keep=T)), undo=L(T), trials=L(S(scene=T, variants=L(S(goal=T, same=T)))), adopt=L(T),
-            density=L(S(scenes=L(T), changes=E(*STEP), info=E(*STEP), threads=E(*STEP), like=L(T))), likes=L(S(scene=T, quote=T, quote_end=T)), read_to=T, decided=L(S(no=T, claim=T)), need_text=L(T),
+            commands=L(T), restore=L(S(scene=T, version=T, keep=T)), trials=L(S(scene=T, variants=L(S(goal=T, same=T)))),
+            density=L(S(scenes=L(T), changes=E(*STEP), info=E(*STEP), threads=E(*STEP), like=L(T))), likes=L(S(scene=T, quote=T, quote_end=T)), decided=L(S(no=T, claim=T)), need_text=L(T),
             answers=L(T), reply=T, assumptions=T, needs_author=T),
     "規則驗證": S(results=L(S(no=T, verdict=E("達成", "未達成", "這一場用不到"), quote=T, note=T))),
 }
@@ -19,7 +18,7 @@ LEVELS = {"放手": "你只在想看的時候看，系統一路寫下去", "大�
 SPOIL = {"不劇透": "只提你已經讀到的部分", "只看方向": "可以提後面大致往哪裡走，不提怎麼發生", "全看": "什麼都可以提"}
 CNUM = {c: i for i, c in enumerate("零一二三四五六七八九十")}
 ASK_AUTHOR = ("把作者這則訊息拆成項目。quote 逐字照抄對應的原話。「改正文」「改規劃或設定」要列出 scenes（只能用場景索引裡的編號）、goal 與 done_when。「常設規則」的 quote 會原句寫進規則檔。"
-              "討論在 reply 直接回答。needs_author 沒有就空字串；用不到的欄位交空清單，control 沒有就填「無」。這則訊息若是在回答「先前等作者回答的指示」，把那幾則的編號（I0003 這種）列進 answers。")
+              "討論在 reply 直接回答。needs_author 沒有就空字串；用不到的欄位交空清單。這則訊息若是在回答「先前等作者回答的指示」，把那幾則的編號（I0003 這種）列進 answers。")
 
 
 def num(t):
@@ -86,7 +85,7 @@ class Author:
         if m := re.fullmatch(r"讀到\s*(\S+)", body):
             st = self.y(f"作品/{pid}/進度.yaml"); g = [x for x in ([m[1]] if m[1] in st["場"] else self.find_spots(st, m[1])) if st["場"][x]["版"]]      # 整章還沒寫完，就記到寫好的最後一場
             if not g: return say("找不到這個位置。可以寫「讀到 第二章」或「讀到 第二章第一場」。", "已拒絕")
-            self.read_to(pid, st, g[-1]); return say(f"記下了，你讀到{self.spot(st, g[-1])}。之後回報只提到這裡為止的內容。")
+            self.wy(f, {**self.y(f), "讀到": g[-1]}); return say(f"記下了，你讀到{self.spot(st, g[-1])}。之後回報只提到這裡為止的內容。")
         if m := re.fullmatch(r"劇透\s*[：:]?\s*(\S+)", body): self.wy(f, {**self.y(f), "劇透": m[1]}); return say(f"之後的回報：{SPOIL[m[1]]}。")
         if m := re.fullmatch(r"參與\s*[：:]?\s*(\S+)", body): self.wy(f, {**self.y(f), "參與": m[1]}); return say(f"之後照「{m[1]}」：{LEVELS[m[1]]}。")
         if m := re.fullmatch(r"用方向\s*(\d)", body):
@@ -144,17 +143,16 @@ class Author:
         v = ask(0); more = [s for s in v["need_text"] if has(s) and s not in named][:6]
         if more: v = ask(1)
         hit, notes, lost, quick = [], [], [], False
-        if v["control"] != "無": self.control(v["control"]); notes.append({"恢復": "已恢復工作", "恢復深化": "已恢復深化"}.get(v["control"], f"已{v['control']}。寫「恢復」就會繼續")); quick = True
-        for x in v["undo"]:
-            r = []; self.undo(iid, ins, [x], lambda t, z="已完成": r.append(t) or True, pid=pid, st=st); notes += r; quick = True; st = self.y(P + "進度.yaml"); hit += ins["場"]
+        for c in v["commands"]:      # 作者的話等於某個固定指令：和他自己打那一句走同一條路
+            c = re.sub(r"^(?=改?用(?:試筆|方向))", pid + " ", self.canon(c)); r = []
+            if not re.search(r"核准|確認|切換|還原|改回去", c) and self.FIXED.fullmatch(c): self.fixed(iid, ins, c, self.y("系統/狀態.yaml"), lambda t, z="已完成": r.append(t) or True); quick = True; st = self.y(P + "進度.yaml"); hit += ins["場"]
+            notes += r or [f"（沒有執行「{c}」：要請你自己打這一句）"]
         for r in v["restore"]:
             sid, m = r["scene"], re.search(r"\d+", r["version"]); n = int(m[0]) if m else 0
             if not has(sid) or not self.p(P + f"正文/{sid}/v{n}.md").exists() or n == st["場"][sid]["版"]: lost.append(f"{self.spot(st, sid) if sid in st['場'] else sid} 要回到哪一版"); continue
             if r["keep"].strip():
                 hit += self.assign(pid, st, iid, [(sid, f"以現在這一版為底，把「先前的版本」裡作者要的部分換回來。現在這一版要留下的：{r['keep']}。其餘照先前的版本，接縫處補順", "")], raw); st["場"][sid]["參考版"] = n; notes.append(f"{self.spot(st, sid)}：從 v{n} 取回，保留現在的「{r['keep']}」，由改稿者合併後驗收")
             else: self.revert(pid, st, sid, n, iid); notes.append(f"{self.spot(st, sid)}已換回 v{n} 的內容；換掉的那一版還留著"); quick = True
-        for x in v["adopt"]:
-            ok, t = self.adopt(pid, st, iid, x, ins); notes.append(t); quick = quick or ok; hit += ins["場"]
         for x in v["trials"]:
             if x["scene"] in st["場"] and x["variants"]:
                 d = st.setdefault("試寫", []); t = {"編號": f"T{len(d)+1:02d}", "場": x["scene"], "底": st["場"][x["scene"]]["版"], "變體": x["variants"][:3], "指令": iid, "狀態": "待寫"}; d.append(t); notes.append(f"{t['編號']}：替{self.spot(st, x['scene'])}寫 {len(t['變體'])} 份試寫，正文先不動")
@@ -167,7 +165,6 @@ class Author:
         for x in v["decided"]:
             d = next((d for d in st["決策"] if d["編號"] == x["no"].strip()), None)
             if d: d.update(狀態="作者確認", claim=x["claim"].strip() or d["claim"]); notes.append(f"{d['編號']} 照你說的定下來：{d['claim']}"); quick = True
-        if v["read_to"] in st["場"]: self.read_to(pid, st, v["read_to"]); notes.append(f"記下你讀到{self.spot(st, v['read_to'])}")
         for it in v["items"]:
             if self.norm(it["quote"]) not in self.norm(raw): lost.append(it["quote"]); notes.append("（略過一項：引用與你的原話不符）"); continue
             if it["type"] == "常設規則":
@@ -181,12 +178,15 @@ class Author:
                 notes.append(f"安排修改{'、'.join(self.spot(st, x) for x in h)}：{it['goal']}")
             elif it["type"] == "改規劃或設定" and not self.p(P + "設定.yaml").exists():      # 還沒定位，沒有東西可改：原話寫進本作規則，接下來的規劃會照著做
                 f = f"作者/規則/{pid}.md"; self.wr(f, self.rd(f).rstrip("\n") + f"\n- {it['quote'].strip()}（{iid}）\n"); notes.append(f"記下了：「{it['quote'].strip()}」。人物和設定還沒定，接下來會照這句規劃"); quick = True
-            elif it["type"] == "改規劃或設定": h, n = self.replan(pid, st, iid, it, raw); hit += h; notes.append(n)
+            elif it["type"] == "改規劃或設定":
+                if not st["順序"]: g = f"作者/規則/{pid}.md"; self.wr(g, self.rd(g).rstrip("\n") + f"\n- {it['quote'].strip()}（{iid}）\n")      # 後面的規劃還沒做，要讓它看得到這句
+                h, n = self.replan(pid, st, iid, it, raw); hit += h; notes.append(n)
         if lost and not v["needs_author"]: v["needs_author"] = "這幾處我找不到你指的是哪裡，沒有動手：" + "；".join(f"「{q}」" for q in lost) + "。請說第幾章第幾場，或用「」引一句原文。"
         asked = [i["quote"] for i in v["items"] if i["type"] == "提問"]
         if asked: v["reply"] = (v["reply"].strip() + "\n\n" + self.answer(pid, "\n".join(asked), iid)).strip()
         for a in v["answers"]:
             if a != iid and self.p(f"系統/指令/{a}.yaml").exists() and (o := self.y(f"系統/指令/{a}.yaml"))["狀態"] == "待作者" and o.get("專案") == pid: o["狀態"] = "已完成"; self.reply(a, o, f"由 {iid} 接手。")
+        if (z := self.side.pop("改名", None)): ins["改名"] = [list(x) for x in z]
         for a, b in self.side.pop(iid, []): ins["新場"] = ins.get("新場", []) + a; ins["移除場"] = ins.get("移除場", []) + b
         rule = any(i["type"] == "常設規則" for i in v["items"])
         if hit or rule or any(i["type"] == "改規劃或設定" for i in v["items"]): self.revive(st)      # 標準變了，收斂過的地方值得再看
@@ -240,6 +240,7 @@ class Author:
             if not own: continue
             if later == own: self.revert(pid, st, s, base, iid); notes.append(f"{self.spot(st, s)}的正文換回 v{base}"); continue
             d = self.delta(self.text(pid, st, s, base), self.text(pid, st, s, own[-1]["版"])); hit += self.assign(pid, st, iid, [(s, f"撤回先前一項要求造成的改動，其後的其他改動保留。那次的改動是（＋為加入，－為刪去）：\n{d}", "")], f"撤回 {k}"); notes.append(f"{self.spot(st, s)}之後還有別的改動，由改稿者只抽掉這一則的部分")
+        if o.get("改名"): self.rename(pid, st, iid, [{"old": b, "new": a} for a, b in o["改名"]], back=True); notes.append("名字換回" + "、".join(a for a, _ in o["改名"]))
         o["狀態"] = "已撤回"; self.reply(k, o, f"已由 {iid} 撤回。"); self.wy(P + "進度.yaml", st)
         ins["場"] = sorted(set(ins["場"] + hit)); ins["項目"] = ins["項目"] or [{"type": "改正文", "quote": f"撤回 {k}", "goal": f"撤回 {k}", "done_when": f"「{o['原話'][:200]}」造成的改動已不在正文裡，其他文字不變"}] if hit else ins["項目"]
         names = [n for n in notes if "/" not in n] + (["設定、規劃與規則回到那次之前"] if any("/" in n for n in notes) else [])
@@ -343,25 +344,44 @@ class Author:
         if lost: o.append("原句對不上而沒記進去的紀錄較多：" + "、".join(f"{self.spot(st, s)} {st['場'][s]['漏記']} 筆" for s in lost))
         return o
 
+    def readable(self, pid, st):
+        """最新正文收哪幾場、各用哪一版：連到第一個還沒檢查完的場為止。"""
+        o = []
+        for i, (ch, ids) in enumerate(self.layout(st).items(), 1):
+            for j, s in enumerate(ids):
+                x = st["場"][s]; v = x.get("可讀版") or (x["版"] if x["狀態"] == "完成" else 0)
+                if not v or not self.p(f"作品/{pid}/正文/{s}/v{v}.md").exists(): return o
+                o.append((s, v, i, ch, j))
+        return o
+
+    def edited_novel(self, path, old, new):
+        """作者直接在最新正文裡改字：逐場找出改了哪裡，寫回那一場的版本檔，之後照「作者親改」處理。回傳要提醒作者的話。"""
+        pid = next((q.name for q in self.p("作品").glob("P*") if self.y(f"作品/{q.name}/作品.yaml").get("可讀檔") == path), None); cut = lambda t: re.split(r"(?m)^(?:#.*|＊)[ \t]*$", t)
+        a, b = ([x.strip() for x in cut(t) if x.strip()] for t in (old, new)); g = self.readable(pid, self.y(f"作品/{pid}/進度.yaml")) if pid else []; head = lambda t: re.findall(r"(?m)^#.*$", t)
+        if len(a) != len(b) or len(a) > len(g):
+            r = self.p("系統/救援", self.stamp().replace(":", "").replace(" ", "-")); r.mkdir(parents=True, exist_ok=True); (r / path.split("/")[-1]).write_text(new)
+            return f"你改了 `{path}`，但場與場的分隔（＊ 或標題）和原來對不起來，看不出改的是哪一場，所以沒有採用。你的版本存在 `{r.relative_to(self.root)}/`；要改哪裡可以在收件匣說，或保留分隔再改一次"
+        st = self.y(f"作品/{pid}/進度.yaml")
+        for (s, *_), x, y in zip(g, a, b):
+            if x == y: continue
+            v = next((v for v in range(st["場"][s]["末版"], 0, -1) if self.rd(f"作品/{pid}/正文/{s}/v{v}.md").strip() == x), st["場"][s]["版"])      # 他看到的是哪一版，就算改在哪一版
+            self.wr(f"作品/{pid}/正文/{s}/v{v}.md", y + "\n")
+        return "書名、篇名、章名要改，請在收件匣說一聲；直接改 `小說/` 裡的標題不會生效" if head(old) != head(new) else ""
+
     def novel(self, pid):
         """最新正文：`小說/作品名.md`。每一場取最後一次檢查完的版本，到第一個還沒寫的場為止。書名、篇名、章名都在裡面。回傳 (路徑, 最後一場, 字數)。"""
         st = self.y(f"作品/{pid}/進度.yaml"); meta = self.y(f"作品/{pid}/作品.yaml"); title = self.y(f"作品/{pid}/設定.yaml").get("title"); out, n, last, part = [], 0, "", None; parts = list(st.get("篇", {}))
-        def body():
-            nonlocal n, last, part
-            for i, (ch, ids) in enumerate(self.layout(st).items(), 1):
-                for j, s in enumerate(ids):
-                    x = st["場"][s]; v = x.get("可讀版") or (x["版"] if x["狀態"] == "完成" else 0)
-                    if not v or not self.p(f"作品/{pid}/正文/{s}/v{v}.md").exists(): return
-                    if x["篇"] != part: part = x["篇"]; out.append("## " + heading(parts.index(part) + 1, "篇", st["篇"][part]["名"]))
-                    out.append("### " + heading(i, "章", st["章"][ch]["名"]) if not j else "＊"); t = self.text(pid, st, s, v); out.append(t); n += len(self.norm(t)); last = s
-        if title: body()
+        for s, v, i, ch, j in self.readable(pid, st) if title else []:
+            if st["場"][s]["篇"] != part: part = st["場"][s]["篇"]; out.append("## " + heading(parts.index(part) + 1, "篇", st["篇"][part]["名"]))
+            out.append("### " + heading(i, "章", st["章"][ch]["名"]) if not j else "＊"); t = self.text(pid, st, s, v); out.append(t); n += len(self.norm(t)); last = s
         if not last: return None
         f = "小說/" + re.sub(r'[\\/:*?"<>|\s]+', " ", title).strip() + ".md"; old = meta.get("可讀檔")
         if old != f:
             if old: self.p(old).unlink(missing_ok=True)
             meta["可讀檔"] = f; self.wy(f"作品/{pid}/作品.yaml", meta)
         t = f"# {title}\n\n" + "\n\n".join(out) + "\n"
-        if self.rd(f) != t: self.wr(f, t)
+        if f in self.touched("小說/"): return f, last, n      # 作者正好在改這份檔案：先不蓋掉，下一輪開工時照他改的納入
+        if self.rd(f) != t: self.wr(f, t); self.mine.add(f)
         return f, last, n
 
     NEXT = {"寫": "寫{}的初稿", "檢": "檢查{}", "改": "修改{}", "複核": "改完後再核對{}", "入帳": "記下{}發生的事", "角色": "記下{}裡每個人帶走了什麼", "設定維護": "把新寫的內容記進設定集", "對帳": "拿紀錄和正文互相核對", "設定加深": "替下一章補設定", "校準": "開寫前檢查下一章的安排", "密度": "量這一章有多擠",
@@ -379,6 +399,7 @@ class Author:
             if here: o.append(f"- 最新正文：`{here[0]}`，到{self.spot(st, here[1])}，{here[2]} 字")
             o.append(f"- 你讀到：{self.spot(st, meta['讀到']) if meta.get('讀到') in st['場'] else '還沒說。說一聲「讀到 第幾章」，之後就不會提到更後面的事'}")
             if doing: o.append(f"- 剛做完：{doing}")
+            if s.get("提醒"): o.append(f"- 請看一下：{s['提醒']}")
             if wait: o.append(f"- 停在這裡：{wait}")
             elif s["模式"] == "運作" and st["順序"]:
                 try: t = self.next(); o.append("- 接下來：" + ((self.NEXT.get(t[0], t[0]).format(self.spot(st, t[2]) if len(t) > 2 and t[2] in st["場"] else t[2] if len(t) > 2 else "")) if t[0] != "等待" else t[1]))

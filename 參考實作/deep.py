@@ -71,7 +71,7 @@ class Deep:
         batch = {}
         for x in st.get("深化", []):                      # 不同場景可以同時改；同一場一次只改一項
             near = {st["順序"][i] for b in batch for i in range(max(0, st["順序"].index(b) - 1), st["順序"].index(b) + 2) if i < len(st["順序"])}
-            if x["狀態"] == "待做" and x["場"] not in near and len(batch) < many: batch[x["場"]] = x["編號"]      # 相鄰場不同批，否則首尾會接著舊稿寫
+            if x["狀態"] == "待做" and st["場"][x["場"]]["狀態"] == "完成" and x["場"] not in near and len(batch) < many: batch[x["場"]] = x["編號"]      # 相鄰場不同批，否則首尾會接著舊稿寫
         if batch: return ("深化", pid, "、".join(batch.values()))
         for s in self.done_scenes(st):
             if st["場"][s].get("未驗漂移", 0) >= self.cfg["幾次採用後檢查漂移"]: return ("漂移", pid, s)
