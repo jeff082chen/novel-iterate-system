@@ -199,7 +199,7 @@ class WS(Deep):
         with open(self.p("系統/執行/費用.jsonl"), "a") as f:
             f.write(json.dumps({"at": stamp(), **r}, ensure_ascii=False) + "\n"); f.flush(); os.fsync(f.fileno())
 
-    def call(self, role, blocks, schema=None, tag="", sample=0, tools=""):
+    def call(self, role, blocks, schema=None, tag="", sample=0, tools="", cap=0):
         c = self.cfg; system = self.rd(f"系統/提示/{role}.md")
         user = "\n\n".join(f"【{t}】\n{b.strip()}" for t, b in blocks if b and b.strip())
         eff = c["推理強度"].get(role, c["推理強度"]["預設"])
@@ -217,7 +217,7 @@ class WS(Deep):
         cmd = ["claude", "-p", "--tools", tools, *(["--allowedTools", tools] if tools else []), "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
                "--no-session-persistence", "--output-format", "json", "--effort", eff, "--system-prompt", system]
         if c["模型"]: cmd += ["--model", c["模型"]]
-        if tools: cmd += ["--max-budget-usd", str(c["研究員單次上限_USD"])]
+        if tools: cmd += ["--max-budget-usd", str(cap or c["研究員單次上限_USD"])]
         if schema: cmd += ["--json-schema", json.dumps(schema, ensure_ascii=False)]
         empty = self.p("系統/執行/空目錄"); empty.mkdir(exist_ok=True); t0 = now(); err = ""
         try:
@@ -345,7 +345,7 @@ class WS(Deep):
         d = self.next_deep(pid, st); big = self.cfg["累積幾項採用就出新版"]
         for aid, a in st["篇"].items():
             if a.get("未送採用", 0) >= (big if d else 1) and a["送審版"] and all(st["場"][s]["狀態"] == "完成" for s in st["順序"] if st["場"][s]["篇"] == aid): return ("送審", pid, aid)
-        return d or ("等待", why + "各鏡頭都已連續空手，稿子目前收斂；有新指示、新材料或新場景才會再開工")
+        return d or ("等待", why + "作者已暫停深化" if self.y("系統/狀態.yaml").get("深化", True) is False else why + "各鏡頭都已連續空手，稿子目前收斂；有新指示、新材料或新場景才會再開工")
 
     def tick(self, n):
         self.lock(); self.recover(); why = ""
