@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""假模型：依 schema 產生固定回應，不連網、不花錢，用來測控制流程。FAKE_* 環境變數可注入行為。"""
+import sys, json, os, hashlib, re, pathlib, time
+a = sys.argv; user = sys.stdin.read(); sysp = a[a.index("--system-prompt") + 1]
+sc = json.loads(a[a.index("--json-schema") + 1]) if "--json-schema" in a else None
+if os.environ.get("FAKE_LOG"): open(os.environ["FAKE_LOG"], "a").write(sysp[:20].replace("\n", " ") + "\n")
+time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
+hook = os.environ.get("FAKE_EDIT")            # 模擬「執行期間作者改了規則」
+if hook and "你這次只寫一場" in sysp and not pathlib.Path(hook + ".done").exists():
+    open(hook, "a").write("- 不要出現貓（執行期間新增）\n"); open(hook + ".done", "w").write("1")
+h = hashlib.sha256(user.encode()).hexdigest()[:6]
+quote = lambda: (re.findall(r"第[0-9a-f]{6}場的正文第一句話", user) or ["找不到的句子"])[-1]
+def gen(s, k=""):
+    if "enum" in s:
+        e = s["enum"]
+        if k == "severity": return "必改" if os.environ.get("FAKE_MUST") else "建議"
+        if k == "better": return os.environ.get("FAKE_BETTER", e[-1])
+        if k == "verdict": return os.environ.get("FAKE_VERDICT", e[0])
+        if k == "type" and "改正文" in e: return "改正文" if "S001" in user.split("【作者訊息")[-1] else "常設規則" if "以後" in user.split("【作者訊息")[-1] else "討論"
+        if k == "scope" and "指定處" in e: return "全域" if "以後" in user.split("【作者訊息")[-1] else "指定處"
+        return e[0]
+    if s["type"] == "object": return {x: gen(y, x) for x, y in s["properties"].items()}
+    if s["type"] == "array":
+        if k in ("depends_on", "updates", "character_updates", "card_updates", "rewrite", "new_scenes", "decisions"): return []
+        if k == "present": return ["甲乙"]
+        if k == "scenes" and s["items"]["type"] == "string": return ["S001"]
+        n = {"parts": 2, "chapters": 1, "voices": 3, "scenes": int(os.environ.get("FAKE_SCENES", "2"))}.get(k, 1)
+        return [gen(s["items"], k) for _ in range(n)]
+    if s["type"] == "boolean": return False
+    if k == "chapter": return re.findall(r"只能填：(C\d+)", user)[0]
+    if k in ("name", "pov"): return "甲乙"
+    if k == "quote": return user.split("】\n")[-1].strip() if "作者訊息" in user else quote()
+    if k == "basis": return "想要：假的want欄位"
+    if k == "end_state": return "" if os.environ.get("FAKE_GAP") else "停在門口"
+    return f"假的{k}欄位"
+v = gen(sc) if sc else f"<正文>\n第{h}場的正文第一句話。後面還有別的內容。\n</正文>\n<旁註>無</旁註><回應>已改</回應><待查>{'某條鐵路支線在二〇二三年是否仍有營運？' if os.environ.get('FAKE_ASK') else ''}</待查>"
+print(json.dumps({"is_error": False, "result": v if not sc else "", "structured_output": v if sc else None, "total_cost_usd": 0.01,
+                  "usage": {"input_tokens": 10, "output_tokens": 10}}, ensure_ascii=False))

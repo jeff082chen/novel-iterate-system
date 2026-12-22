@@ -1,0 +1,87 @@
+"""控制流程測試：python3 -m unittest（使用假模型，零費用）。"""
+import os, subprocess, tempfile, unittest, json, re, sys, time
+from pathlib import Path
+import yaml
+H = Path(__file__).resolve().parent; NOV = H.parent / "nov.py"
+
+class T(unittest.TestCase):
+    def setUp(s):
+        s.t = tempfile.TemporaryDirectory(); s.w = Path(s.t.name) / "ws"; s.log = Path(s.t.name) / "calls"; s.log.write_text("")
+        s.run_("init"); (Path(s.t.name) / "i.txt").write_text("測試構想"); s.run_("new", "P01", str(Path(s.t.name) / "i.txt"))
+    def tearDown(s): s.t.cleanup()
+    def run_(s, *a, **env):
+        r = subprocess.run([sys.executable, str(NOV), str(s.w), *a], capture_output=True, text=True,
+                           env={**os.environ, "PATH": f"{H/'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(s.log), **env})
+        s.assertNotIn("Traceback", r.stderr, r.stderr); return r
+    def tick(s, n=60, **e): return s.run_("tick", "--tasks", str(n), **e).stdout
+    def st(s, p="P01"): return yaml.safe_load((s.w / f"作品/{p}/進度.yaml").read_text())
+    def calls(s): return len(s.log.read_text().splitlines())
+    def reply(s, i): return (s.w / f"作者/回覆/I{i:04d}.md").read_text()
+    def cfg(s, **k):
+        f = s.w / "系統/設定.yaml"; c = yaml.safe_load(f.read_text()); c.update(k); f.write_text(yaml.safe_dump(c, allow_unicode=True))
+
+    def test_01_完整流程到送審且等待不花錢(s):
+        out = s.tick(); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "待作者審閱"); s.assertTrue((s.w / "作者/審閱/P01-A01-v1/正文.md").exists())
+        n = s.calls(); s.tick(); s.tick(); s.assertEqual(n, s.calls())
+    def test_02_規劃有缺漏不得寫正文(s):
+        out = s.tick(FAKE_GAP="1"); s.assertIn("缺漏", out); s.assertTrue(all(x["版"] == 0 for x in s.st()["場"].values()))
+        s.assertFalse(list((s.w / "作品/P01").glob("正文/*/v*.md")))
+    def test_03_付費後提交前當機_重啟不重複付費(s):
+        s.tick(3); n = s.calls(); s.tick(1, NOV_CRASH="after_call"); s.assertEqual(s.calls(), n + 1)
+        out = s.tick(1); s.assertIn("上次中斷", out); s.assertIn("沿用已付費結果", out); s.assertEqual(s.calls(), n + 1)
+    def test_04_寫檔後提交前當機_退回一致狀態(s):
+        s.tick(7); a = s.st(); s.tick(1, NOV_CRASH="before_commit"); s.tick(0); s.assertEqual(a, s.st()); s.assertTrue(any((s.w / "系統/救援").iterdir()))
+    def test_05_核准版本不符要拒絕_正確才生效一次(s):
+        s.tick(); s.run_("say", "核准 P01 A01 v9"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertIn("已拒絕", s.reply(1)); s.assertIn("已核准", s.reply(2))
+        s.assertEqual(s.st()["篇"]["A01"]["狀態"], "已核准"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertIn("已拒絕", s.reply(3))
+    def test_06_核准不會確認暫定設定_無回應不視為同意(s):
+        for _ in range(5): s.tick()
+        s.assertEqual(s.st()["篇"]["A01"]["狀態"], "待作者審閱"); s.assertFalse((s.w / "作品/P01/正式版").exists())
+    def test_07_未核准時後續試寫有上限(s):
+        s.cfg(未核准篇後可先寫場數=1); out = s.tick(); s.assertIn("上限", out); s.assertEqual(sum(x["狀態"] == "完成" for x in s.st()["場"].values()), 3)
+    def test_08_月上限(s):
+        s.cfg(月上限_USD=0.4); out = s.tick(); s.assertIn("額度不足", out); [s.tick() for _ in range(3)]; n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
+        s.assertLessEqual(sum(json.loads(l)["usd"] for l in (s.w / "系統/執行/費用.jsonl").read_text().splitlines() if "結算" in l), 0.4)
+        s.run_("say", "全部暫停"); s.tick(); s.assertIn("已全部暫停", s.reply(1))
+    def test_09_指令先於下一項工作_暫停後不再呼叫(s):
+        s.tick(5); n = s.calls(); s.run_("say", "全部暫停"); s.tick(); s.assertEqual(n, s.calls()); s.run_("say", "恢復"); s.tick(1); s.tick(1); s.assertGreater(s.calls(), n)
+    def test_10_執行期間規則改變_結果不採用(s):
+        s.tick(7); rule = s.w / "作者/規則/P01.md"
+        out = s.tick(20, FAKE_EDIT=str(rule)); 
+        s.assertIn("前提被改動", out); s.assertIn("執行期間新增", rule.read_text()); Path(str(rule) + ".done").unlink(missing_ok=True); out = s.tick(); s.assertIn("已寫", (s.w / "作者/狀況.md").read_text())
+    def test_11_作者親改正文_保留兩版(s):
+        s.tick(); f = s.w / "作品/P01/正文/S001/v1.md"; o = f.read_text(); f.write_text("作者自己寫的版本，完全不同。\n"); s.tick()
+        s.assertEqual(f.read_text(), o); v = s.st()["場"]["S001"]["版"]; s.assertGreater(v, 1); s.assertIn("作者自己寫", (s.w / f"作品/P01/正文/S001/v{v}.md").read_text())
+    def test_12_改稿平手不取代原稿_輪數有上限(s):
+        s.tick(7); s.tick(3, FAKE_MUST="1"); s.tick(8, FAKE_MUST="1", FAKE_BETTER="平手"); r = [x for x in s.st()["場"].values() if x.get("版")]; s.assertTrue(r)
+        for x in r: s.assertLessEqual(x["末版"], 6)
+    def test_13_只會改變偏愛位置的評審_視為平手(s):
+        s.tick(8, FAKE_BETTER="甲"); s.assertIn("平手，留前者", (s.w / "作者/審閱/P01-試筆/說明.md").read_text())
+    def test_14_切換專案不串稿(s):
+        s.tick(8); a = s.st(); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.run_("say", "切換專案 P02"); s.tick(6); s.assertEqual(a, s.st()); s.assertTrue(s.st("P02")["篇"])
+    def test_15_修改指令完成後驗收_並產生新送審版與差異(s):
+        s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); s.assertIn("驗收：達成", s.reply(1)); s.assertTrue((s.w / "作者/審閱/P01-A01-v2/差異.md").exists())
+    def test_16_驗收兩次未達成_交回作者(s):
+        s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_VERDICT="未達成"); s.assertIn("狀態：待作者", s.reply(1))
+    def test_17_常設規則原句照錄(s):
+        s.run_("say", "以後所有作品都不要寫下雨"); s.tick(1); s.assertIn("- 以後所有作品都不要寫下雨（I0001）", (s.w / "作者/規則/全域.md").read_text())
+    def test_18_同時兩個工作輪只有一個執行(s):
+        env = {**os.environ, "PATH": f"{H/'bin'}:{os.environ['PATH']}", "FAKE_SLEEP": "1.5"}
+        p = subprocess.Popen([sys.executable, str(NOV), str(s.w), "tick", "--tasks", "1"], env=env, stdout=subprocess.DEVNULL); time.sleep(.7); s.assertIn("另一個工作輪", s.tick(1)); p.wait()
+    def test_21_中斷時作者剛寫的指示不會遺失(s):
+        s.tick(3); s.run_("tick", "--tasks", "1", NOV_CRASH="before_commit"); s.run_("say", "以後所有作品都不要寫下雨"); (s.w / "作者/規則/類型/日常.md").write_text("- 新檔\n")
+        s.tick(1); s.assertIn("下雨", s.reply(1)); s.assertTrue((s.w / "作者/規則/類型/日常.md").exists())
+    def test_22_全書核准後回讀一次就停_不空轉(s):
+        s.tick(); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.run_("say", "核准 P01 A02 v1"); s.assertIn("回讀", s.tick()); n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
+        s.assertTrue((s.w / "作品/P01/正式版/全書.md").exists())
+    def test_23_待查題會派給研究員_提問不含正文(s):
+        s.tick(FAKE_ASK="1"); q = [json.loads(l) for l in (s.w / "系統/執行/費用.jsonl").read_text().splitlines() if '"研究員"' in l]; s.assertTrue(q)
+        for r in q: i = (s.w / f"系統/執行/呼叫/{r['key']}/輸入.md").read_text(); s.assertNotIn("正文第一句", i); s.assertNotIn("甲乙", i)
+    def test_24_作者改用另一種試筆(s):
+        s.tick(14); s.run_("say", "P01 改用試筆 3"); s.tick(1); s.assertIn("改用試筆 3", s.reply(1)); st = s.st(); s.assertEqual(st["規劃待辦"], ["聲音對齊"]); s.assertEqual(st["場"]["S002"]["狀態"], "待寫")
+        s.tick(); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "待作者審閱")
+    def test_19_每日檢查(s): s.tick(); s.assertEqual(s.run_("doctor").returncode, 0)
+    def test_20_切換後對舊專案下指令_核准仍綁定原專案(s):
+        s.tick(); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.run_("say", "切換專案 P02"); s.run_("say", "核准 P01 A01 v1"); s.tick(2); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "已核准")
+
+if __name__ == "__main__": unittest.main()
