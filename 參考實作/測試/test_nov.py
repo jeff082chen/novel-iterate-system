@@ -135,5 +135,9 @@ class T(unittest.TestCase):
         s.assertNotEqual(s.run_("doctor").returncode, 0); s.run_("say", "暫停深化"); s.tick(); s.assertNotIn("待重驗", s.st()["場"]["S001"]); s.assertEqual(s.run_("doctor").returncode, 0)
     def test_41_改時空與新增人物_寫進設定並驗收(s):
         s.tick(); s.run_("say", "時空改成一九九〇年代"); s.tick(); d = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(d["premise"], "假的value欄位"); s.assertIn("驗收：達成", s.reply(1)); s.assertTrue(list((s.w / "作品/P01/審核").glob("I0001-設定變更.yaml")))
+    def test_42_超過作者預定的篇幅_不採用並排刪減(s):
+        s.tick(12); s.cfg(篇幅容許倍數=0.1)
+        for f in (s.w / "作品/P01/規劃/場景").glob("*.yaml"): c = yaml.safe_load(f.read_text()); c["length"] = "約100字"; f.write_text(yaml.safe_dump(c, allow_unicode=True))
+        s.tick(200, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); xs = s.st()["深化"]; s.assertTrue(any(x.get("篇幅") for x in xs)); s.assertTrue(xs); s.assertFalse([x for x in xs if x["狀態"] == "採用"]); s.assertTrue(all("超過篇幅" in x["理由"] for x in xs if x["狀態"] == "未採用")); s.assertEqual(s.run_("report").returncode, 0)
 
 if __name__ == "__main__": unittest.main()

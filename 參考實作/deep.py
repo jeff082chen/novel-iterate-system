@@ -22,7 +22,7 @@ DEEP_SCHEMA = {
 LENS = {"重讀": ("重讀編輯", "全書", "結構"), "評論": ("評論者", "篇", "觀感"), "考據": ("考據師", "場", "材料"),
         "對標": ("對標讀者", "章", "觀感"), "風格": ("風格校閱", "全書", "結構")}
 DEEP_CONFIG = {"連續空手幾次就收斂": 2, "同一單位最多巡幾次": 12, "累積幾項採用就出新版": 6, "幾次採用後檢查漂移": 4, "全書重讀間隔_採用數": 3, "重讀視窗_字": 120000,
-               "每場每輪考據題數": 2, "研究員單次上限_USD": 0.6, "對標作品數": 4, "找對標上限_USD": 2.0, "對標長度_字": 2500, "深化每日上限_USD": 0}
+               "每場每輪考據題數": 2, "研究員單次上限_USD": 0.6, "對標作品數": 4, "找對標上限_USD": 2.0, "對標長度_字": 2500, "深化每日上限_USD": 0, "篇幅容許倍數": 1.3}
 
 
 class Deep:
@@ -125,6 +125,7 @@ class Deep:
                 s = next((s for s in ids if have(g["other_quote"], self.text(pid, st, s))), None)
                 if g["leader"] != side and s: new.append((s, f"（對標）{g['transferable']}｜目前這裡：「{g['other_quote']}」｜讀者少了什麼：{g['effect']}", kind))
         self.wy(P + f"審核/巡迴/{lens}-{unit}-{n+1}.yaml", v); grp = f"{lens}{unit}#{n+1}"
+        if lens == "評論": self.trim(pid, st, ids, grp)
         for s, g, k in new:
             if s in st["場"]: self.add_deep(st, lens, k, s, g, grp)
         r.update(次=n + 1, 空手=r["空手"] + 1, 場數=len(ids), 當時採用=sum(st["場"][s].get("採用累計", 0) for s in ids)); self.wy(P + "進度.yaml", st)
@@ -173,13 +174,28 @@ class Deep:
             self.add_deep(st, "考據", "材料", sid, "（考據）從下列幾項中挑最能讓人看見這場戲的一到三項寫進去，並修正與材料不符之處：\n" + "\n".join(f"- {q['面向']}：{q['目標']}（{q['因']}）" for q in ok), f"考據{sid}", [q["卡"] for q in ok])
         self.wy(P + "進度.yaml", st)
 
+    # ---------- 篇幅：每次小增補都可能勝出，累積起來就會超過作者要的長度 ----------
+    @staticmethod
+    def size(t): return len(re.sub(r"\s", "", t))
+
+    def limit(self, pid, sid):
+        n = [int(x) for x in re.findall(r"\d{3,5}", str(self.card(pid, sid).get("length", "")).replace(",", ""))]
+        return int(max(n) * self.cfg["篇幅容許倍數"]) if n else 10 ** 9
+
+    def trim(self, pid, st, ids, grp):
+        for s in ids:
+            n, m = self.size(self.text(pid, st, s)), self.limit(pid, s)
+            if n > m and not any(x["場"] == s and x.get("篇幅") and x["狀態"] in ("待做", "未採用") for x in st.get("深化", [])):
+                self.add_deep(st, "評論", "結構", s, f"（篇幅）這一場約 {n} 字，作者預定的是{self.card(pid, s)['length']}。刪到 {m} 字以內：先刪作用重複的鋪陳、解釋已經看得懂的事、沒有人物在用的細節；事件、伏筆與最有力的句子留著。", grp); st["深化"][-1]["篇幅"] = True
+
     # ---------- 改、比、採用 ----------
     def deep_blocks(self, pid, st, x):
         P = f"作品/{pid}/"; sid = x["場"]; sc = st["場"][sid]; c = self.card(pid, sid); o = st["順序"]; nx = next((s for s in o[o.index(sid) + 1:] if st["場"][s]["版"]), None)
         mats = "\n".join(f"- {k['問題']}\n  {k['answer']}（適用：{k['valid_for']}）" for k in (self.y(f"共用/考據/{m}.yaml") for m in x["材料"]))
+        n, m = self.size(self.text(pid, st, sid)), self.limit(pid, sid); room = "" if m >= 10 ** 9 or x.get("篇幅") else f"\n\n篇幅：這一場預定{c['length']}，原稿約 {n} 字。" + (f"改完不得超過 {m} 字。" if n < m else "已經超過預定，改完不得比原稿長：要加東西，就先刪掉作用重複的段落。")
         return [("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
                 ("下一場的開頭", self.text(pid, st, nx)[:800] if nx else ""), ("作者規則", self.rules(pid)), ("此時不能說破", c.get("must_not_reveal", "")), ("考據材料", mats), ("原稿", self.text(pid, st, sid)),
-                ("必須保留", "\n".join("- " + k for k in [k for k in sc.get("保留", []) if self.norm(k) not in self.norm(x["目標"])] + sc.get("作者句", []))), ("目標", x["目標"])]
+                ("必須保留", "\n".join("- " + k for k in [k for k in sc.get("保留", []) if self.norm(k) not in self.norm(x["目標"])] + sc.get("作者句", []))), ("目標", x["目標"] + room)]
 
     def do_deep(self, pid, xids):
         """平行改多場、平行比較；結果回來後再依序寫入狀態。"""
@@ -188,8 +204,11 @@ class Deep:
         def run(x):
             b = self.deep_blocks(pid, st, x); r, _ = self.call("深化者", b, None, f"{x['場']} {x['編號']}"); new = self.tagged(r, "正文"); old = self.text(pid, st, x["場"])
             if self.norm(new) == self.norm(old): return self.sha(str(b)), old, new, self.tagged(r, "回應"), None
+            a, b_, m = self.size(old), self.size(new), self.limit(pid, x["場"])
+            if b_ > max(a, m) * 1.03 or x.get("篇幅") and b_ > m * 1.03: return self.sha(str(b)), old, new, self.tagged(r, "回應"), ("超長", f"改後約 {b_} 字，超過篇幅上限 {max(a, m) if not x.get('篇幅') else m} 字，沒有送去比較", {})
             w, why, d = self.duel(pid, st, x["場"], old, new, "")          # 盲比：評審若知道目標，「達成目標」會冒充「更好看」
-            if w == "平手" and x["類"] != "觀感":                           # 看不出優劣時，才另外問目標有沒有達成
+            if x.get("篇幅"): d["達成檢查"] = "已解決"                      # 字數由程式量
+            elif w == "平手" and x["類"] != "觀感":                           # 看不出優劣時，才另外問目標有沒有達成
                 g = self.call("評比者", self.pack("評比者", pid, st, x["場"], a=old, b=new, goals=x["目標"]), self.SCHEMA["評比"], f"{x['場']} {x['編號']}達成檢查")[0]; d["達成檢查"] = g["solved_b"]
             return self.sha(str(b)), old, new, self.tagged(r, "回應"), (w, why, d)
         with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, xs))

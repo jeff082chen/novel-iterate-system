@@ -887,7 +887,7 @@ def report(ws):
             c["引文不實剔除"] += len(v.get("引文不實而剔除", []))
             for i in v.get("查核", []): c["查核" + i["severity"]] += 1
             for i in (v.get("冷讀") or v).get("issues", []) if "keep_reading" in (v.get("冷讀") or v) else []: c["閱讀" + i["severity"]] += 1
-            if "採用" in v: c["改稿採用" if v["採用"] else "改稿未採用"] += 1; c["兩次評比一致" if v["票"][0] == v["票"][1] else "兩次評比不一致"] += 1; c["改稿遺失保留句"] += len(v["未保住的句子"])
+            if "採用" in v: c["改稿採用" if v["採用"] else "改稿未採用"] += 1; t = v.get("票") or [0, 0]; c["兩次評比一致" if t[0] == t[1] else "兩次評比不一致"] += 1; c["改稿遺失保留句"] += len(v["未保住的句子"])
     out += ["", "　".join(f"{k} {n}" for k, n in sorted(c.items())), "", f"現有正文 {words} 字，" + (f"每萬字 {sum(b[1] for b in by.values()) / words * 10000:.2f} USD" if words else "尚無法計算每萬字費用")]
     ws.wr("系統/執行/週報.md", "\n".join(out) + "\n"); print("\n".join(out))   # 放在不進版本庫的位置，工作輪執行中也能產生
 
