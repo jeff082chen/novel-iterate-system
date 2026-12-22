@@ -507,7 +507,7 @@ class WS:
 
     def check(self, pid, st, sid, text):
         b = self.pack("查核員", pid, st, sid, text=text); v, _ = self.call("查核員", b, SCHEMA["查核"], sid)
-        return self.verify_quotes(v["issues"], text, "\n".join(x[1] for x in b[:-1]))
+        return self.verify_quotes(v["issues"], text, "\n".join(x[1] for x in b))
 
     def do_review(self, pid, sid):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; text = self.text(pid, st, sid)
