@@ -435,9 +435,11 @@ class WS(Deep):
     # ---------- 規劃 ----------
     def new(self, pid, idea):
         if not re.fullmatch(r"P\d{2,}", pid) or self.p("作品", pid).exists(): sys.exit(f"{pid} 已存在或編號格式不對，沒有建立")
+        lang = re.findall(r"^[\s\-*]*((?:語言|人稱)\s*[：:]\s*\S.*?)\s*$", idea, re.M)
+        if not any(x.startswith("語言") for x in lang): sys.exit("構想裡沒有「語言：」一行，沒有建立。先問作者敘述與對白各用什麼語言、方言與外語能不能用、用到什麼程度，寫進構想再建立。")
         self.lock(); self.recover()
         self.wy(f"作品/{pid}/作品.yaml", {"ID": pid, "類型": [], "構想原文": idea.strip()})
-        self.wr(f"作者/規則/{pid}.md", f"# {pid} 專屬規則\n\n")
+        self.wr(f"作者/規則/{pid}.md", f"# {pid} 專屬規則\n\n" + "".join(f"- {x}\n" for x in lang))
         self.wy(f"作品/{pid}/進度.yaml", {"規劃待辦": ["定位", "篇章"], "篇": {}, "章": {}, "順序": [], "場": {}, "已校準章": [], "決策": []})
         s = self.y("系統/狀態.yaml"); s["作用專案"] = s["作用專案"] or pid; self.wy("系統/狀態.yaml", s); self.commit(f"建立 {pid}")
 

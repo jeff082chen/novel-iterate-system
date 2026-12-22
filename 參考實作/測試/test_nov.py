@@ -7,7 +7,7 @@ H = Path(__file__).resolve().parent; NOV = H.parent / "nov.py"
 class T(unittest.TestCase):
     def setUp(s):
         s.t = tempfile.TemporaryDirectory(); s.w = Path(s.t.name) / "ws"; s.log = Path(s.t.name) / "calls"; s.log.write_text("")
-        s.run_("init"); (Path(s.t.name) / "i.txt").write_text("測試構想"); s.run_("new", "P01", str(Path(s.t.name) / "i.txt"))
+        s.run_("init"); (Path(s.t.name) / "i.txt").write_text("測試構想\n語言：敘述與對白都用國語"); s.run_("new", "P01", str(Path(s.t.name) / "i.txt"))
     def tearDown(s): s.t.cleanup()
     def run_(s, *a, **env):
         r = subprocess.run([sys.executable, str(NOV), str(s.w), *a], capture_output=True, text=True,
@@ -197,5 +197,10 @@ class T(unittest.TestCase):
         n = s.calls(); s.run_("say", "暫停深化"); s.tick(1); s.tick(FAKE_BAD="1"); s.assertEqual(n, s.calls())
     def test_61_評論提過但沒贏的改動_列進審閱包(s):
         s.tick(200, FAKE_DEEP="1", FAKE_BETTER="平手"); f = sorted((s.w / "作者/審閱").glob("P01-A01-v*/待決.md"))[-1].read_text(); s.assertRegex(f.split("沒有贏的地方")[1], r"- S001　")
+
+    def test_62_沒寫語言不建立_寫了就成為作品規則(s):
+        f = Path(s.t.name) / "j.txt"; a = s.st(); f.write_text("只有構想，提到語言但沒有決定"); r = s.run_("new", "P02", str(f)); s.assertNotEqual(r.returncode, 0); s.assertIn("語言", r.stderr); s.assertFalse((s.w / "作品/P02").exists()); s.assertEqual(a, s.st())
+        f.write_text("構想\n- 語言：對白用國語，不用方言\n人稱：第三人稱"); s.assertEqual(s.run_("new", "P02", str(f)).returncode, 0); t = (s.w / "作者/規則/P02.md").read_text(); s.assertIn("- 語言：對白用國語，不用方言\n- 人稱：第三人稱\n", t); s.assertNotIn("第三人稱", (s.w / "作者/規則/P01.md").read_text())
+        s.run_("say", "切換專案 P02"); s.tick(12); d = s.w / "系統/執行/呼叫"; got = {k: any(x.joinpath("系統.md").read_text().startswith(k) and "對白用國語，不用方言" in x.joinpath("輸入.md").read_text() for x in d.iterdir()) for k in ("你是長篇小說的規劃者", "你是小說作者")}; s.assertTrue(all(got.values()), got)
 
 if __name__ == "__main__": unittest.main()
