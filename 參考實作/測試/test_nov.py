@@ -138,7 +138,7 @@ class T(unittest.TestCase):
     def test_42_超過作者預定的篇幅_不採用並排刪減(s):
         s.tick(12); s.cfg(篇幅容許倍數=0.1)
         for f in (s.w / "作品/P01/規劃/場景").glob("*.yaml"): c = yaml.safe_load(f.read_text()); c["length"] = "約100字"; f.write_text(yaml.safe_dump(c, allow_unicode=True))
-        s.tick(200, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); xs = s.st()["深化"]; s.assertTrue(any(x.get("篇幅") for x in xs)); s.assertTrue(xs); s.assertFalse([x for x in xs if x["狀態"] == "採用"]); s.assertTrue(all("超過篇幅" in x["理由"] for x in xs if x["狀態"] == "未採用")); s.assertEqual(s.run_("report").returncode, 0)
+        s.tick(200, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); xs = s.st()["深化"]; s.assertTrue(any(x.get("篇幅") for x in xs)); s.assertTrue(xs); s.assertFalse([x for x in xs if x["狀態"] == "採用"]); s.assertTrue(all("超過篇幅" in x["理由"] for x in xs if x["狀態"] == "未採用")); s.assertTrue([1 for f in (s.w / "作者/審閱").glob("P01-A01-v*/待決.md") if "超過你預定的約100字" in f.read_text()]); s.assertEqual(s.run_("report").returncode, 0)
     def test_43_刪除場景_後文複核_編號不重用(s):
         s.cfg(未核准篇後可先寫場數=9); s.tick(200, FAKE_SCENES="3"); n = len(s.st()["順序"]); s.run_("say", "把 S002 刪掉"); s.tick(1); d = s.st(); s.assertEqual(len(d["順序"]), n - 1); s.assertIn("S002", d["已移除"]); s.assertEqual(d["場"]["S003"]["狀態"], "待複核")
         s.tick(200); s.assertIn("驗收：達成", s.reply(1)); s.assertEqual(s.run_("doctor").returncode, 0); s.assertGreater(s.st()["篇"]["A01"]["送審版"], 1)

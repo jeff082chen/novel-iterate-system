@@ -699,6 +699,9 @@ class WS(Deep):
                     if t != "equal": o.append("- 原：" + ("".join(A[i1:i2]).strip().replace("\n", " ") or "（無）") + "\n- 新：" + ("".join(Bt[j1:j2]).strip().replace("\n", " ") or "（刪除）") + "\n")
             self.wr(D + "差異.md", f"# 與 v{v-1} 的差異\n\n" + ("\n".join(o) or "沒有文字變動"))
         dec = [d for d in st["決策"] if d["狀態"] == "系統暫定" and d["high_cost"]]; res = [(s, r) for s in ids for r in st["場"][s].get("殘留", [])]
+        for s in ids:
+            n = self.size(self.text(pid, st, s))
+            if n > self.limit(pid, s): res.append((s, f"約 {n} 字，超過你預定的{self.card(pid, s)['length']}。" + ("試過刪減，但比較時原稿較好，所以沒有採用" if any(x["場"] == s and x.get("篇幅") and x["狀態"] == "未採用" for x in st.get("深化", [])) else "還沒試過刪減") + "。要照字數硬刪，或接受現在的長度，請說一聲"))
         self.wr(D + "待決.md", f"# 需要你決定的事\n\n核准請在收件匣寫：核准 {pid} {aid} v{v}\n退修請寫：退修 {pid} {aid} v{v}｜你的意見\n\n## 影響較大的暫定設定\n\n"
                 + ("\n".join(f"- {d['編號']}　{d['claim']}\n  - 理由：{d['why']}\n  - 替代：{d['alternative']}" for d in dec) or "無")
                 + "\n\n核准這一篇不等於確認上列設定。要確認請寫「確認 D01」，要改就直接說。\n\n## 系統改了仍沒解決的問題\n\n" + ("\n".join(f"- {s}　{r}" for s, r in res) or "無") + "\n")
