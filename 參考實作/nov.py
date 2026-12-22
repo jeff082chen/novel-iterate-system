@@ -687,7 +687,8 @@ class WS(Deep):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml")
         idx = "\n".join(f"{s}｜{st['篇'][st['場'][s]['篇']]['名']}／{st['章'][st['場'][s]['章']]['名']}／{self.card(pid, s)['title']}｜{st['場'][s]['狀態']}｜"
                         + (self.y(P + f"帳本/{s}.yaml").get("summary") or "計畫：" + self.card(pid, s)["happens"]) for s in st["順序"])
-        v, _ = self.call("總編", [("人物", self.cast(pid)), ("場景索引", idx), ("暫定決策", dump(st["決策"])), ("現有作者規則", self.rules(pid)), ("這次要交的",
+        named = [s for s in dict.fromkeys(re.findall(r"S\d{3}", raw)) if s in st["場"] and st["場"][s]["版"]][:3]
+        v, _ = self.call("總編", [("人物", self.cast(pid)), ("場景索引", idx), ("訊息提到的場景正文", "\n\n".join(f"〔{s}〕\n{self.text(pid, st, s)}" for s in named)), ("暫定決策", dump(st["決策"])), ("現有作者規則", self.rules(pid)), ("這次要交的",
             "把作者這則訊息拆成項目。quote 逐字照抄對應的原話。「改正文」「改規劃或設定」要列出 scenes（只能用場景索引裡的編號）、goal 與 done_when。「常設規則」的 quote 會原句寫進規則檔。"
             "討論與提問在 reply 直接回答。needs_author 沒有就空字串。"), ("作者訊息" + (f"（針對 {aid}）" if aid else ""), raw)], SCHEMA["解讀"], iid)
         hit = []; notes = []

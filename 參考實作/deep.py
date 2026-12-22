@@ -174,13 +174,17 @@ class Deep:
 
         def run(x):
             b = self.deep_blocks(pid, st, x); r, _ = self.call("深化者", b, None, f"{x['場']} {x['編號']}"); new = self.tagged(r, "正文"); old = self.text(pid, st, x["場"])
-            return self.sha(str(b)), old, new, self.tagged(r, "回應"), None if self.norm(new) == self.norm(old) else self.duel(pid, st, x["場"], old, new, x["目標"])
+            if self.norm(new) == self.norm(old): return self.sha(str(b)), old, new, self.tagged(r, "回應"), None
+            w, why, d = self.duel(pid, st, x["場"], old, new, "")          # 盲比：評審若知道目標，「達成目標」會冒充「更好看」
+            if w == "平手" and x["類"] != "觀感":                           # 看不出優劣時，才另外問目標有沒有達成
+                g = self.call("評比者", self.pack("評比者", pid, st, x["場"], a=old, b=new, goals=x["目標"]), self.SCHEMA["評比"], f"{x['場']} {x['編號']}達成檢查")[0]; d["達成檢查"] = g["solved_b"]
+            return self.sha(str(b)), old, new, self.tagged(r, "回應"), (w, why, d)
         with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, xs))
         for x, (k, *_) in zip(xs, res): self.fresh(lambda: self.deep_blocks(pid, st, x), k)
         for x, (_, old, new, note, dl) in zip(xs, res):
             sid = x["場"]; sc = st["場"][sid]
             if not dl: x.update(狀態="未採用", 理由="改稿者認為照做會變差，交回原稿"); continue
-            w, why, d = dl; solved = all(z in ("已解決", "不適用") for z in d["新稿已解決"])
+            w, why, d = dl; solved = d.get("達成檢查") == "已解決"
             take = w == "新" or (w == "平手" and solved and x["類"] != "觀感")      # 觀感類一定要贏；結構與材料類打平且達成目標即可
             x["原版"] = sc["版"]; v = self.save_version(pid, st, sid, new, note, "完成", adopt=take); x.update(狀態="採用" if take else "未採用", 版=v, 勝出=w == "新", 理由=why[:300])
             self.wy(P + f"審核/{sid}-深化-{x['編號']}.yaml", {"採用": take, "結果": w, **d, "未保住的句子": [q for q in sc.get("保留", []) if self.norm(q) not in self.norm(new)], "目標": x["目標"]})
