@@ -31,7 +31,7 @@ dump = lambda o: yaml.dump(o, Dumper=_D, allow_unicode=True, sort_keys=False, wi
 
 DEFAULT_CONFIG = {
     "月上限_USD": 30.0, "輸入單價_每百萬": 8.0, "輸出單價_每百萬": 20.0, "單次輸出上限_tokens": 16000,
-    "呼叫逾時_秒": 900, "同一問題改稿輪數": 2, "未核准篇後可先寫場數": 3,
+    "呼叫逾時_秒": 900, "同一問題改稿輪數": 2, "未核准篇後可先寫場數": 3, "平行數": 4,
     "每篇考據上限": 4, "前文原文上限_字": 15000, "帳本上限_字": 6000, "模型": "", "推理強度": {"預設": "medium"},
     **DEEP_CONFIG,
 }
@@ -351,7 +351,7 @@ class WS(Deep):
             try:
                 with self.step("　".join(map(str, t[:1] + tuple(x[0] if isinstance(x, tuple) else str(x) for x in t[1:])))):
                     getattr(self, "do_" + {"指令": "instr", "規劃": "plan", "校準": "calib", "寫": "write", "檢": "review", "改": "revise", "複核": "recheck",
-                                           "入帳": "record", "送審": "package", "驗收": "accept", "考據": "research", "巡迴": "lens", "深化": "deep", "深化考據": "deepresearch", "漂移": "drift", "找對標": "findbench"}[t[0]])(*t[1:])
+                                           "入帳": "record", "送審": "package", "驗收": "accept", "考據": "research", "巡迴": "lens", "考據規劃": "planresearch", "深化": "deep", "深化考據": "deepresearch", "漂移": "drift", "找對標": "findbench"}[t[0]])(*t[1:])
             except Stop as e: why = str(e); self.log("停止：" + why); break
         self.render(wait=why)
         if self.dirty(): self.commit("更新狀況")
@@ -444,7 +444,7 @@ class WS(Deep):
             res = list(ex.map(lambda i: self.call("寫手", self.pack("寫手", pid, st, sid, voice=vt[i]), None, f"試筆{i+1}")[0], range(len(vt))))
         txt = [self.tagged(r, "正文") for r in res]; win = 0; notes = []
         for ch in range(1, len(txt)):
-            w, why = self.duel(pid, st, sid, txt[win], txt[ch], "")
+            w, why, _ = self.duel(pid, st, sid, txt[win], txt[ch], "")
             notes.append(f"試筆{win+1} 對 試筆{ch+1}：{ {'新': f'試筆{ch+1}', '舊': f'試筆{win+1}', '平手': '平手，留前者'}[w] }。{why}")
             if w == "新": win = ch
         for i, t in enumerate(txt): self.wr(f"作者/審閱/{pid}-試筆/{i+1}-{vs[i]['name'].replace('/', '／')}.md", t + "\n")
@@ -547,16 +547,16 @@ class WS(Deep):
             b = ex.submit(self.call, "評比者", self.pack("評比者", pid, st, sid, a=new, b=old, goals=goals), SCHEMA["評比"], sid + "反序")
             a, b = a.result()[0], b.result()[0]
         votes = [{"甲": "舊", "乙": "新"}.get(a["better"], "平手"), {"甲": "新", "乙": "舊"}.get(b["better"], "平手")]
-        self.last_duel = {"票": votes, "新稿已解決": [a["solved_b"], b["solved_a"]], "舊稿已解決": [a["solved_a"], b["solved_b"]], "理由": [a["reason"], b["reason"]],
+        d = {"票": votes, "新稿已解決": [a["solved_b"], b["solved_a"]], "舊稿已解決": [a["solved_a"], b["solved_b"]], "理由": [a["reason"], b["reason"]],
                           "新稿缺陷": a["flaws_b"] + b["flaws_a"], "舊稿缺陷": a["flaws_a"] + b["flaws_b"]}
         w = "新" if "新" in votes and "舊" not in votes else "舊" if "舊" in votes and "新" not in votes else "平手"
-        return w, a["reason"]
+        return w, a["reason"], d
 
     def do_revise(self, pid, sid):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; old = self.text(pid, st, sid); goals = "\n".join(f"{i}. {g}" for i, g in enumerate(sc["目標"], 1))
         keep = "\n".join(f"- {x}" for x in sc.get("保留", [])); build = lambda: self.pack("改稿者", pid, st, sid, text=old, goals=goals, keep=keep); b = build(); k = sha(str(b))
         r, _ = self.call("改稿者", b, None, f"{sid} 第{sc['改輪']+1}次", sample=sc["改輪"]); self.fresh(build, k); new = self.tagged(r, "正文")
-        w, why = self.duel(pid, st, sid, old, new, goals); d = self.last_duel; solved = all(x in ("已解決", "不適用") for x in d["新稿已解決"])
+        w, why, d = self.duel(pid, st, sid, old, new, goals); solved = all(x in ("已解決", "不適用") for x in d["新稿已解決"])
         lost = [x for x in sc.get("保留", []) if self.norm(x) not in self.norm(new)]
         by_author = bool(sc.get("指令")); take = w == "新" or (solved and (w == "平手" or by_author))
         v = self.save_version(pid, st, sid, new, self.tagged(r, "回應"), "待複核", adopt=take)

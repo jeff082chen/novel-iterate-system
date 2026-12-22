@@ -64,10 +64,12 @@ class Deep:
         if self.y("系統/狀態.yaml").get("深化", True) is False and not first: return None
         cap = self.cfg["深化每日上限_USD"]
         if cap and not first and self.spent_today() >= cap: return None
-        q = next((x["場"] for x in st.get("待查", []) if x.get("深化") and "結果" not in x), None)
-        if q: return ("深化考據", pid, q)
-        x = next((x for x in st.get("深化", []) if x["狀態"] == "待做"), None)
-        if x: return ("深化", pid, x["編號"])
+        many = self.cfg["平行數"]
+        if any(x.get("深化") and "結果" not in x for x in st.get("待查", [])): return ("深化考據", pid)
+        batch = {}
+        for x in st.get("深化", []):                      # 不同場景可以同時改；同一場一次只改一項
+            if x["狀態"] == "待做" and x["場"] not in batch and len(batch) < many: batch[x["場"]] = x["編號"]
+        if batch: return ("深化", pid, "、".join(batch.values()))
         for s in self.done_scenes(st):
             if st["場"][s].get("未驗漂移", 0) >= self.cfg["幾次採用後檢查漂移"]: return ("漂移", pid, s)
         order = list(LENS) if first else sorted(LENS, key=lambda k: -self.rate(st, k))
@@ -78,6 +80,8 @@ class Deep:
                     if lens == "對標":
                         if "對標" not in st: return ("找對標", pid)
                         if not self.benchmarks(st): break
+                    if lens == "考據":
+                        return ("考據規劃", pid, "、".join([k for k, v in us.items() if self.due(pid, st, lens, k, v, first)][:many]))
                     return ("巡迴", pid, lens, u)
         return None
 
@@ -92,13 +96,7 @@ class Deep:
         r = st.setdefault("巡迴", {}).setdefault(f"{lens}:{unit}", {"次": 0, "空手": 0}); n = r["次"]; new = []; full = self.marked(pid, st, ids); past = ("這個鏡頭以前提過的", self.past(st, lens, ids))
         have = lambda q, t=full: len(self.norm(q)) >= 3 and self.norm(q) in self.norm(t)
         ask = lambda blocks, sch: self.call(role, blocks, DEEP_SCHEMA[sch], f"{lens}{unit}#{n+1}", sample=n)[0]
-        if lens == "考據":
-            c = self.card(pid, unit); cards = "\n".join("- " + x["問題"] for x in st.get("待查", []))
-            v = ask([("時空", f"{self.y(P + '設定.yaml')['setting'][:1500]}\n這一場：{c['when']}　{c['where']}"), ("在場人物", self.cast(pid, c["present"])), ("已經查過的問題", cards), past, ("正文", full)], "考據規劃")
-            for i in v["items"]:
-                if (i["state"] != "該寫卻沒寫" and not have(i["quote"])) or any(i["question"] == x["問題"] for x in st.get("待查", [])): continue
-                st.setdefault("待查", []).append({"場": unit, "問題": i["question"], "深化": True, "面向": i["aspect"], "目標": i["goal"], "因": i["why"]})
-        elif lens == "重讀":
+        if lens == "重讀":
             todo = "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in st["順序"] if st["場"][s]["狀態"] == "待寫")
             loose = "\n".join(f"[{s}] {e['content']}" for s in ids for e in self.y(P + f"帳本/{s}.yaml").get("entries", []) if e["kind"] in ("承諾", "異狀"))
             v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), past, ("到目前為止的正文", full)], "重讀")
@@ -126,51 +124,81 @@ class Deep:
             if s in st["場"]: self.add_deep(st, lens, k, s, g, grp)
         r.update(次=n + 1, 空手=r["空手"] + 1, 場數=len(ids), 當時採用=sum(st["場"][s].get("採用累計", 0) for s in ids)); self.wy(P + "進度.yaml", st)
 
+    def do_planresearch(self, pid, units):
+        """主動考據：不等寫手說不確定，逐場找出值得查、查了會讓場面更可信的東西。"""
+        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); units = units.split("、"); asked = "\n".join("- " + x["問題"] for x in st.get("待查", []))
+        place = self.y(P + "設定.yaml")["setting"][:1500]
+
+        def run(u):
+            r = st.setdefault("巡迴", {}).setdefault(f"考據:{u}", {"次": 0, "空手": 0}); c = self.card(pid, u)
+            return self.call("考據師", [("時空", f"{place}\n這一場：{c['when']}　{c['where']}"), ("在場人物", self.cast(pid, c["present"])), ("已經查過的問題", asked), ("這個鏡頭以前提過的", self.past(st, "考據", [u])), ("正文", self.text(pid, st, u))],
+                             DEEP_SCHEMA["考據規劃"], f"考據{u}#{r['次']+1}", sample=r["次"])[0]
+        with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, units))
+        for u, v in zip(units, res):
+            r = st["巡迴"][f"考據:{u}"]; self.wy(P + f"審核/巡迴/考據-{u}-{r['次']+1}.yaml", v); t = self.norm(self.text(pid, st, u)); q = lambda x: len(self.norm(x)) >= 3 and self.norm(x) in t
+            for i in v["items"]:
+                if (i["state"] != "該寫卻沒寫" and not q(i["quote"])) or any(i["question"] == x["問題"] for x in st.get("待查", [])): continue
+                st.setdefault("待查", []).append({"場": u, "問題": i["question"], "深化": True, "面向": i["aspect"], "目標": i["goal"], "因": i["why"]})
+            r.update(次=r["次"] + 1, 空手=r["空手"] + 1, 場數=1, 當時採用=st["場"][u].get("採用累計", 0))
+        self.wy(P + "進度.yaml", st)
+
     def add_deep(self, st, lens, kind, sid, goal, grp, cards=()):
         d = st.setdefault("深化", [])
         if st["場"][sid]["版"]: d.append({"編號": f"X{len(d)+1:03d}", "鏡頭": lens, "類": kind, "場": sid, "目標": goal, "材料": list(cards), "組": grp, "狀態": "待做"})
         else: st.setdefault("寫前提醒", {}).setdefault(sid, []).append(goal)      # 還沒寫的場景：直接加進場景卡
 
-    def do_deepresearch(self, pid, sid):
-        """同一場的問題一起查，查完合成一次深化，避免一場戲被改五次。"""
-        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); qs = [x for x in st["待查"] if x["場"] == sid and x.get("深化") and "結果" not in x]
-        run = lambda q: self.call("研究員", [("問題", q["問題"])], self.SCHEMA["考據"], f"考據{sid}", tools="WebSearch,WebFetch")
-        with ThreadPoolExecutor(4) as ex: res = list(ex.map(run, qs))
-        ok = []
-        for q, (v, key) in zip(qs, res):
-            self.wy(f"共用/考據/{key}.yaml", {"問題": q["問題"], "面向": q["面向"], "查閱日": self.today(), **v}); q.update(結果=v["verdict"], 卡=key)
-            if v["verdict"] != "查無" and v["sources"]: ok.append(q)
-        if ok: self.add_deep(st, "考據", "材料", sid, "（考據）從下列幾項中挑最能讓人看見這場戲的一到三項寫進去，並修正與材料不符之處：\n" + "\n".join(f"- {q['面向']}：{q['目標']}（{q['因']}）" for q in ok), f"考據{sid}", [q["卡"] for q in ok])
+    def do_deepresearch(self, pid):
+        """所有待查問題平行查；同一場的結果合成一次深化，避免一場戲被改五次。"""
+        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); qs = [x for x in st["待查"] if x.get("深化") and "結果" not in x][:self.cfg["平行數"] * 3]
+        run = lambda q: self.call("研究員", [("問題", q["問題"])], self.SCHEMA["考據"], f"考據{q['場']}", tools="WebSearch,WebFetch")
+        with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, qs))
+        for q, (v, key) in zip(qs, res): self.wy(f"共用/考據/{key}.yaml", {"問題": q["問題"], "面向": q["面向"], "查閱日": self.today(), **v}); q.update(結果=v["verdict"] if v["sources"] else "查無", 卡=key)
+        for sid in dict.fromkeys(q["場"] for q in qs):
+            ok = [x for x in st["待查"] if x["場"] == sid and x.get("深化") and x.get("結果") not in (None, "查無") and not x.get("已排")]
+            if any(x["場"] == sid and x.get("深化") and "結果" not in x for x in st["待查"]) or not ok: continue
+            for x in ok: x["已排"] = True
+            self.add_deep(st, "考據", "材料", sid, "（考據）從下列幾項中挑最能讓人看見這場戲的一到三項寫進去，並修正與材料不符之處：\n" + "\n".join(f"- {q['面向']}：{q['目標']}（{q['因']}）" for q in ok), f"考據{sid}", [q["卡"] for q in ok])
         self.wy(P + "進度.yaml", st)
 
     # ---------- 改、比、採用 ----------
-    def do_deep(self, pid, xid):
-        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); x = next(i for i in st["深化"] if i["編號"] == xid); sid = x["場"]; sc = st["場"][sid]; old = self.text(pid, st, sid); c = self.card(pid, sid)
+    def deep_blocks(self, pid, st, x):
+        P = f"作品/{pid}/"; sid = x["場"]; sc = st["場"][sid]; c = self.card(pid, sid); o = st["順序"]; nx = next((s for s in o[o.index(sid) + 1:] if st["場"][s]["版"]), None)
         mats = "\n".join(f"- {k['問題']}\n  {k['answer']}（適用：{k['valid_for']}）" for k in (self.y(f"共用/考據/{m}.yaml") for m in x["材料"]))
-        o = st["順序"]; nx = next((s for s in o[o.index(sid) + 1:] if st["場"][s]["版"]), None); prev = self.prev_text(pid, st, sid)[1]; keep = "\n".join("- " + k for k in sc.get("保留", []))
-        build = lambda: [("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), ("前文的最後一段", prev[-3000:]),
-                         ("下一場的開頭", self.text(pid, st, nx)[:800] if nx else ""), ("作者規則", self.rules(pid)), ("此時不能說破", c.get("must_not_reveal", "")), ("考據材料", mats), ("原稿", old), ("必須保留", keep), ("目標", x["目標"])]
-        k = self.sha(str(build())); r, _ = self.call("深化者", build(), None, f"{sid} {xid}"); self.fresh(build, k); new = self.tagged(r, "正文")
-        if self.norm(new) == self.norm(old): x.update(狀態="未採用", 理由="改稿者認為照做會變差，交回原稿"); return self.wy(P + "進度.yaml", st)
-        w, why = self.duel(pid, st, sid, old, new, x["目標"]); d = self.last_duel; solved = all(z in ("已解決", "不適用") for z in d["新稿已解決"])
-        take = w == "新" or (w == "平手" and solved and x["類"] != "觀感")          # 觀感類一定要贏；結構與材料類打平且達成目標即可
-        v = self.save_version(pid, st, sid, new, self.tagged(r, "回應"), "待複核" if take else "完成", adopt=take); prev_v = v - 1
-        x.update(狀態="採用" if take else "未採用", 版=v, 原版=sc["版"] if not take else x.get("原版", self.version_of(pid, st, sid, old)), 理由=why[:300])
-        if take:
-            sc["未驗漂移"] = sc.get("未驗漂移", 0) + 1; x["勝出"] = w == "新"
-            a = st["篇"][sc["篇"]]; a["未送採用"] = a.get("未送採用", 0) + 1; sc["改輪"] = 0; sc["保留"] = [q for q in sc.get("保留", []) if self.norm(q) in self.norm(new)]
-            if w == "新": sc["採用累計"] = sc.get("採用累計", 0) + 1        # 只有真的勝出才算進展，平手採用不算，否則永遠不會收斂
-            for u in st["巡迴"] if w == "新" else ():
-                if x["組"].startswith(u.replace(":", "") + "#") or x["組"] == u.replace(":", ""): st["巡迴"][u]["空手"] = 0
-        self.wy(P + f"審核/{sid}-深化-{xid}.yaml", {"採用": take, "結果": w, **d, "未保住的句子": [q for q in sc.get("保留", []) if self.norm(q) not in self.norm(new)], "目標": x["目標"]}); self.wy(P + "進度.yaml", st)
+        return [("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
+                ("下一場的開頭", self.text(pid, st, nx)[:800] if nx else ""), ("作者規則", self.rules(pid)), ("此時不能說破", c.get("must_not_reveal", "")), ("考據材料", mats), ("原稿", self.text(pid, st, sid)),
+                ("必須保留", "\n".join("- " + k for k in sc.get("保留", []))), ("目標", x["目標"])]
 
-    def version_of(self, pid, st, sid, text):
-        return next((v for v in range(st["場"][sid]["末版"], 0, -1) if self.text(pid, st, sid, v) == text.strip()), 1)
+    def do_deep(self, pid, xids):
+        """平行改多場、平行比較；結果回來後再依序寫入狀態。"""
+        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); xs = [i for i in st["深化"] if i["編號"] in xids.split("、")]
+
+        def run(x):
+            b = self.deep_blocks(pid, st, x); r, _ = self.call("深化者", b, None, f"{x['場']} {x['編號']}"); new = self.tagged(r, "正文"); old = self.text(pid, st, x["場"])
+            return self.sha(str(b)), old, new, self.tagged(r, "回應"), None if self.norm(new) == self.norm(old) else self.duel(pid, st, x["場"], old, new, x["目標"])
+        with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, xs))
+        for x, (k, *_) in zip(xs, res): self.fresh(lambda: self.deep_blocks(pid, st, x), k)
+        for x, (_, old, new, note, dl) in zip(xs, res):
+            sid = x["場"]; sc = st["場"][sid]
+            if not dl: x.update(狀態="未採用", 理由="改稿者認為照做會變差，交回原稿"); continue
+            w, why, d = dl; solved = all(z in ("已解決", "不適用") for z in d["新稿已解決"])
+            take = w == "新" or (w == "平手" and solved and x["類"] != "觀感")      # 觀感類一定要贏；結構與材料類打平且達成目標即可
+            x["原版"] = sc["版"]; v = self.save_version(pid, st, sid, new, note, "完成", adopt=take); x.update(狀態="採用" if take else "未採用", 版=v, 勝出=w == "新", 理由=why[:300])
+            self.wy(P + f"審核/{sid}-深化-{x['編號']}.yaml", {"採用": take, "結果": w, **d, "未保住的句子": [q for q in sc.get("保留", []) if self.norm(q) not in self.norm(new)], "目標": x["目標"]})
+            if not take: continue
+            sc.update(未驗漂移=sc.get("未驗漂移", 0) + 1, 改輪=0, 待重驗=True, 保留=[q for q in sc.get("保留", []) if self.norm(q) in self.norm(new)])
+            a = st["篇"][sc["篇"]]; a["未送採用"] = a.get("未送採用", 0) + 1
+            if w != "新": continue
+            sc["採用累計"] = sc.get("採用累計", 0) + 1        # 只有真的勝出才算進展，平手採用不算，否則永遠不會收斂
+            for u in st["巡迴"]:
+                if x["組"].split("#")[0] == u.replace(":", ""): st["巡迴"][u]["空手"] = 0
+        for sid in {x["場"] for x in xs}:                     # 這一場沒有其他待改項目了，才統一複核並重抽帳本
+            if st["場"][sid].get("待重驗") and not any(y["場"] == sid and y["狀態"] == "待做" for y in st["深化"]): st["場"][sid].pop("待重驗"); st["場"][sid]["狀態"] = "待複核"
+        self.wy(P + "進度.yaml", st)
 
     def do_drift(self, pid, sid):
         """每次都小勝，累積起來仍可能變差。隔幾次採用就拿現行版和基準版直接比。"""
-        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; base = sc.get("基準版", 1); w, why = self.duel(pid, st, sid, self.text(pid, st, sid, base), self.text(pid, st, sid), "")
-        self.wy(P + f"審核/{sid}-漂移-v{base}對v{sc['版']}.yaml", {"基準版": base, "現行版": sc["版"], "採用": w != "舊", "結果": w, **self.last_duel})
+        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; base = sc.get("基準版", 1); w, why, d = self.duel(pid, st, sid, self.text(pid, st, sid, base), self.text(pid, st, sid), "")
+        self.wy(P + f"審核/{sid}-漂移-v{base}對v{sc['版']}.yaml", {"基準版": base, "現行版": sc["版"], "採用": w != "舊", "結果": w, **d})
         if w == "舊": sc.update(版=base, 狀態="待入帳"); self.log(f"  漂移：{sid} 退回 v{base}")
         else: sc["基準版"] = sc["版"]
         sc["未驗漂移"] = 0; self.wy(P + "進度.yaml", st)
