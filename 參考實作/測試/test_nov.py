@@ -1,5 +1,5 @@
 """控制流程測試：python3 -m unittest（使用假模型，零費用）。"""
-import os, subprocess, tempfile, unittest, json, re, sys, time
+import os, shutil, subprocess, tempfile, unittest, json, re, sys, time
 from pathlib import Path
 import yaml
 H = Path(__file__).resolve().parent; NOV = H.parent / "nov.py"
@@ -14,6 +14,11 @@ class T(unittest.TestCase):
                            env={**os.environ, "PATH": f"{H/'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(s.log), **env})
         s.assertNotIn("Traceback", r.stderr, r.stderr); return r
     def tick(s, n=60, **e): return s.run_("tick", "--tasks", str(n), **e).stdout
+    def done(s):
+        """跑到系統自己停下來為止。run.py 會先做好一份範本，這裡直接複製；單獨執行時就現場跑。"""
+        t = os.environ.get("NOV_TPL")
+        if not t: s.tick(200); return
+        shutil.rmtree(s.w); shutil.copytree(Path(t) / "ws", s.w); s.log.write_text((Path(t) / "calls").read_text())
     def st(s, p="P01"): return yaml.safe_load((s.w / f"作品/{p}/進度.yaml").read_text())
     def calls(s): return len(s.log.read_text().splitlines())
     def reply(s, i): return (s.w / f"作者/回覆/I{i:04d}.md").read_text()
@@ -32,7 +37,7 @@ class T(unittest.TestCase):
     def test_04_寫檔後提交前當機_退回一致狀態(s):
         s.tick(8); a = s.st(); s.tick(1, NOV_CRASH="before_commit"); s.tick(0); s.assertEqual(a, s.st()); s.assertTrue(any((s.w / "系統/救援").iterdir()))
     def test_05_核准版本不符要拒絕_正確才生效一次(s):
-        s.tick(); s.run_("say", "核准 P01 A01 v9"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertIn("已拒絕", s.reply(1)); s.assertIn("已核准", s.reply(2))
+        s.done(); s.run_("say", "核准 P01 A01 v9"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertIn("已拒絕", s.reply(1)); s.assertIn("已核准", s.reply(2))
         s.assertEqual(s.st()["篇"]["A01"]["核准版"], 1); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertIn("已拒絕", s.reply(3))
     def test_06_核准不會確認暫定設定_無回應不視為同意(s):
         for _ in range(5): s.tick()
@@ -46,11 +51,11 @@ class T(unittest.TestCase):
     def test_09_指令先於下一項工作_暫停後不再呼叫(s):
         s.tick(6); n = s.calls(); s.run_("say", "全部暫停"); s.tick(); s.assertEqual(n, s.calls()); s.run_("say", "恢復"); s.tick(1); s.tick(1); s.assertGreater(s.calls(), n)
     def test_10_執行期間規則改變_結果不採用(s):
-        s.tick(8); rule = s.w / "作者/規則/P01.md"
+        s.tick(10); rule = s.w / "作者/規則/P01.md"
         out = s.tick(20, FAKE_EDIT=str(rule)); 
         s.assertIn("前提被改動", out); s.assertIn("執行期間新增", rule.read_text()); Path(str(rule) + ".done").unlink(missing_ok=True); out = s.tick(); s.assertIn("已寫", (s.w / "作者/狀況.md").read_text())
     def test_11_作者親改正文_保留兩版(s):
-        s.tick(); f = s.w / "作品/P01/正文/S001/v1.md"; o = f.read_text(); f.write_text("作者自己寫的版本，完全不同。\n"); s.tick()
+        s.done(); f = s.w / "作品/P01/正文/S001/v1.md"; o = f.read_text(); f.write_text("作者自己寫的版本，完全不同。\n"); s.tick()
         s.assertEqual(f.read_text(), o); v = s.st()["場"]["S001"]["版"]; s.assertGreater(v, 1); s.assertIn("作者自己寫", (s.w / f"作品/P01/正文/S001/v{v}.md").read_text())
     def test_12_改稿平手不取代原稿_輪數有上限(s):
         s.tick(8); s.tick(3, FAKE_MUST="1"); s.tick(8, FAKE_MUST="1", FAKE_BETTER="平手"); r = [x for x in s.st()["場"].values() if x.get("版")]; s.assertTrue(r)
@@ -60,9 +65,9 @@ class T(unittest.TestCase):
     def test_14_切換專案不串稿(s):
         s.tick(9); a = s.st(); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.run_("say", "切換專案 P02"); s.tick(6); s.assertEqual(a, s.st()); s.assertTrue(s.st("P02")["篇"])
     def test_15_修改指令完成後驗收_並產生新送審版與差異(s):
-        s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); s.assertIn("驗收：達成", s.reply(1)); s.assertTrue((s.w / "作者/審閱/P01-A01-v2/差異.md").exists())
+        s.done(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); s.assertIn("驗收：達成", s.reply(1)); s.assertTrue((s.w / "作者/審閱/P01-A01-v2/差異.md").exists())
     def test_16_驗收兩次未達成_交回作者(s):
-        s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_VERDICT="未達成"); s.assertIn("狀態：待作者", s.reply(1))
+        s.done(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_VERDICT="未達成"); s.assertIn("狀態：待作者", s.reply(1))
     def test_17_常設規則原句照錄(s):
         s.run_("say", "以後所有作品都不要寫下雨"); s.tick(1); s.assertIn("- 以後所有作品都不要寫下雨（I0001）", (s.w / "作者/規則/全域.md").read_text())
     def test_18_同時兩個工作輪只有一個執行(s):
@@ -78,8 +83,8 @@ class T(unittest.TestCase):
     def test_25_觀感類改動平手不採用(s):
         s.tick(200, FAKE_DEEP="1"); xs = [x for x in s.st()["深化"] if x["鏡頭"] == "評論"]; s.assertTrue(xs); s.assertTrue(all(x["狀態"] == "未採用" for x in xs))
     def test_26_累積變差會退回基準版(s):
-        s.tick(200); f = s.w / "作品/P01/進度.yaml"; d = s.st(); sc = d["場"]["S001"]; sc.update(未驗漂移=9, 基準版=1); (s.w / "作品/P01/正文/S001/v50.md").write_text("變差的版本。\n"); sc.update(版=50, 末版=50); f.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False))
-        s.tick(1, FAKE_OLD="1"); s.assertEqual(s.st()["場"]["S001"]["版"], 1); s.assertEqual(s.run_("report").returncode, 0)
+        s.done(); f = s.w / "作品/P01/進度.yaml"; d = s.st(); sc = d["場"]["S001"]; sc.update(未驗漂移=9, 基準版=1); (s.w / "作品/P01/正文/S001/v50.md").write_text("變差的版本。\n"); sc.update(版=50, 末版=50); f.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False))
+        [s.tick(1, FAKE_OLD="1") for _ in range(3)]; s.assertEqual(s.st()["場"]["S001"]["版"], 1); s.assertEqual(s.run_("report").returncode, 0)
     def test_27_暫停深化不影響新稿(s):
         s.tick(5); s.run_("say", "暫停深化"); s.tick(200); st = s.st(); s.assertEqual(st["篇"]["A01"]["狀態"], "待作者審閱"); n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
     def test_29_採用率最高的鏡頭不會獨占(s):
@@ -98,15 +103,15 @@ class T(unittest.TestCase):
         s.tick(); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "待作者審閱")
     def test_19_每日檢查(s): s.tick(); s.assertEqual(s.run_("doctor").returncode, 0)
     def test_20_切換後對舊專案下指令_核准仍綁定原專案(s):
-        s.tick(); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.run_("say", "切換專案 P02"); s.run_("say", "核准 P01 A01 v1"); s.tick(2); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "已核准")
+        s.done(); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.run_("say", "切換專案 P02"); s.run_("say", "核准 P01 A01 v1"); s.tick(2); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "已核准")
     def test_30_壞輸出不會被重用_連續失敗會停(s):
-        s.tick(10); a = s.st(); n = s.calls(); o = s.tick(FAKE_BAD="1"); s.assertIn("缺少正文標籤", o); s.assertEqual(s.st()["場"], a["場"]); s.tick(FAKE_BAD="1"); s.tick(FAKE_BAD="1"); s.assertGreaterEqual(s.calls(), n + 3)
+        s.cfg(每章加深上限_項=0); s.tick(13); a = s.st(); s.assertEqual(a["場"]["S001"]["狀態"], "完成"); n = s.calls(); o = s.tick(FAKE_BAD="1"); s.assertIn("缺少正文標籤", o); s.assertEqual(s.st()["場"], a["場"]); s.tick(FAKE_BAD="1"); s.tick(FAKE_BAD="1"); s.assertGreaterEqual(s.calls(), n + 3)
         n = s.calls(); s.assertIn("連續失敗 3 次", s.tick(FAKE_BAD="1")); s.assertEqual(n, s.calls())
         (s.w / "系統/執行/失敗.json").unlink(); s.tick(); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "待作者審閱")
     def test_31_額度用盡時_前面的自然語言不擋住固定指令(s):
-        s.tick(); s.cfg(月上限_USD=0.0001); s.run_("say", "S001 那場請改短一點"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertEqual(s.st()["篇"]["A01"].get("核准版"), 1)
+        s.done(); s.cfg(月上限_USD=0.0001); s.run_("say", "S001 那場請改短一點"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertEqual(s.st()["篇"]["A01"].get("核准版"), 1)
     def test_32_全部暫停時不解讀自然語言_恢復後才處理(s):
-        s.tick(); s.run_("say", "全部暫停"); s.tick(); n = s.calls(); s.run_("say", "S001 那場請改短一點"); s.tick(); s.assertEqual(n, s.calls())
+        s.done(); s.run_("say", "全部暫停"); s.tick(); n = s.calls(); s.run_("say", "S001 那場請改短一點"); s.tick(); s.assertEqual(n, s.calls())
         s.run_("say", "恢復"); s.tick(); s.assertGreater(s.calls(), n); s.assertTrue(list((s.w / "系統/指令").glob("I0003.yaml")))
     def adopted(s):
         s.tick(20); s.tick(200, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); xs = [x for x in s.st()["深化"] if x["狀態"] == "採用"]; s.assertGreater(len(xs), 1); return xs
@@ -117,24 +122,24 @@ class T(unittest.TestCase):
     def test_34_還原較早的一項_交改稿者只撤這項並驗收(s):
         x = min(s.adopted(), key=lambda x: x["版"]); s.run_("say", "暫停深化"); s.run_("say", f"還原 {x['編號']}"); s.tick(2); s.assertIn("執行中", s.reply(2)); s.assertEqual(s.st()["場"]["S001"]["狀態"], "待改"); s.tick(); s.assertIn("驗收：達成", s.reply(2))
     def test_35_作者親手寫的句子_迭代不得改掉(s):
-        s.tick(); f = s.w / "作品/P01/正文/S001/v1.md"; f.write_text(f.read_text() + "這一句是作者親手加上去的。\n"); s.tick(300, FAKE_DEEP="1", FAKE_BETTER_NEW="1")
+        s.done(); f = s.w / "作品/P01/正文/S001/v1.md"; f.write_text(f.read_text() + "這一句是作者親手加上去的。\n"); s.tick(300, FAKE_DEEP="1", FAKE_BETTER_NEW="1")
         s.assertIn("作者親手加上去", s.text(s.st()["場"]["S001"]["版"])); s.assertTrue(s.st()["場"]["S001"]["作者句"])
     def test_36_附寫規則後中斷_重做不會寫兩次(s):
         s.run_("say", "以後所有作品都不要寫下雨"); s.tick(1, NOV_CRASH="before_commit"); s.tick(1); s.assertEqual((s.w / "作者/規則/全域.md").read_text().count("不要寫下雨"), 1)
     def test_37_作者要求的改動_成為新的漂移基準(s):
-        s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); sc = s.st()["場"]["S001"]; s.assertEqual(sc["基準版"], sc["版"])
+        s.done(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); sc = s.st()["場"]["S001"]; s.assertEqual(sc["基準版"], sc["版"])
     def test_38_步驟執行中作者改正文_不會混進系統提交(s):
-        s.tick(); s.run_("say", "S002 那場請改短一點"); f = s.w / "作品/P01/正文/S001/v1.md"; o = f.read_text()
+        s.done(); s.run_("say", "S002 那場請改短一點"); f = s.w / "作品/P01/正文/S001/v1.md"; o = f.read_text()
         env = {**os.environ, "PATH": f"{H/'bin'}:{os.environ['PATH']}", "FAKE_SLEEP": "2"}
         p = subprocess.Popen([sys.executable, str(NOV), str(s.w), "tick", "--tasks", "1"], env=env, stdout=subprocess.DEVNULL); time.sleep(1.2); f.write_text("作者在執行期間改的整場。\n"); p.wait()
         s.tick(1); s.assertEqual(f.read_text(), o); s.assertIn("作者在執行期間改的", s.text(s.st()["場"]["S001"]["版"]))
     def test_39_作者把設定檔改壞_還原並保留副本(s):
-        s.tick(); f = s.w / "作品/P01/規劃/場景/S001.yaml"; o = f.read_text(); f.write_text("title: [沒有結尾\n"); s.assertIn("不是有效的 YAML", s.tick(1)); s.assertEqual(f.read_text(), o); s.assertTrue(list((s.w / "系統/救援").rglob("S001.yaml")))
+        s.done(); f = s.w / "作品/P01/規劃/場景/S001.yaml"; o = f.read_text(); f.write_text("title: [沒有結尾\n"); s.assertIn("不是有效的 YAML", s.tick(1)); s.assertEqual(f.read_text(), o); s.assertTrue(list((s.w / "系統/救援").rglob("S001.yaml")))
     def test_40_暫停深化時_已採用的改動仍會入帳(s):
-        s.tick(); f = s.w / "作品/P01/進度.yaml"; d = s.st(); d["場"]["S001"].update(版=9, 末版=9, 待重驗=True); f.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False)); (s.w / "作品/P01/正文/S001/v9.md").write_text(s.text(1))
+        s.done(); f = s.w / "作品/P01/進度.yaml"; d = s.st(); d["場"]["S001"].update(版=9, 末版=9, 待重驗=True); f.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False)); (s.w / "作品/P01/正文/S001/v9.md").write_text(s.text(1))
         s.assertNotEqual(s.run_("doctor").returncode, 0); s.run_("say", "暫停深化"); s.tick(); s.assertNotIn("待重驗", s.st()["場"]["S001"]); s.assertEqual(s.run_("doctor").returncode, 0)
     def test_41_改時空與新增人物_寫進設定並驗收(s):
-        s.tick(); s.run_("say", "時空改成一九九〇年代"); s.tick(); d = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(d["premise"], "假的value欄位"); s.assertIn("驗收：達成", s.reply(1)); s.assertTrue(list((s.w / "作品/P01/審核").glob("I0001-設定變更.yaml")))
+        s.done(); s.run_("say", "時空改成一九九〇年代"); s.tick(); d = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(d["premise"], "假的value欄位"); s.assertIn("驗收：達成", s.reply(1)); s.assertTrue(list((s.w / "作品/P01/審核").glob("I0001-設定變更.yaml")))
     def test_42_超過作者預定的篇幅_不採用並排刪減(s):
         s.tick(12); s.cfg(篇幅容許倍數=0.1)
         for f in (s.w / "作品/P01/規劃/場景").glob("*.yaml"): c = yaml.safe_load(f.read_text()); c["length"] = "約100字"; f.write_text(yaml.safe_dump(c, allow_unicode=True))
@@ -146,9 +151,9 @@ class T(unittest.TestCase):
         s.tick(400); a = {k: v["次"] for k, v in s.st()["巡迴"].items()}; s.run_("say", "以後所有作品都不要寫下雨"); s.tick(400); b = s.st()["巡迴"]
         for k in a: s.assertGreater(b[k]["次"], a[k], k)
     def test_45_改稿途中核准_正式版生效且改完仍會送審(s):
-        s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(1); s.run_("say", "核准 P01 A01 v1"); s.tick(1); a = s.st()["篇"]["A01"]; s.assertEqual((a["狀態"], a["核准版"]), ("寫作中", 1)); s.tick(FAKE_BETTER="平手"); s.assertEqual(s.st()["篇"]["A01"]["送審版"], 2)
+        s.done(); s.run_("say", "S001 那場請改短一點"); s.tick(1); s.run_("say", "核准 P01 A01 v1"); s.tick(1); a = s.st()["篇"]["A01"]; s.assertEqual((a["狀態"], a["核准版"]), ("寫作中", 1)); s.tick(FAKE_BETTER="平手"); s.assertEqual(s.st()["篇"]["A01"]["送審版"], 2)
     def test_46_切換專案不越過前面的指示(s):
-        s.tick(); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.run_("say", "S001 那場請改短一點"); s.run_("say", "切換專案 P02"); s.run_("say", "確認 D01"); s.tick(3)
+        s.done(); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.run_("say", "S001 那場請改短一點"); s.run_("say", "切換專案 P02"); s.run_("say", "確認 D01"); s.tick(3)
         g = lambda i: yaml.safe_load((s.w / f"系統/指令/I{i:04d}.yaml").read_text()); s.assertEqual((g(1)["原話"][:4], g(1)["專案"]), ("S001", "P01")); s.assertIn("切換", g(2)["原話"]); s.assertEqual(g(3)["專案"], "P02")
     def asked(s, k): return sum("【問題】" in x and k in x for x in (y.read_text() for y in (s.w / "系統/執行/呼叫").glob("*/輸入.md")))
     def test_47_同一題只查一次(s):
@@ -156,12 +161,12 @@ class T(unittest.TestCase):
     def test_52_含人名的問題不送出(s):
         s.tick(FAKE_ASK="甲乙在二〇二三年住過的宿舍叫什麼名字"); s.assertEqual(s.asked("住過的宿舍"), 0); s.assertTrue(any(x.get("結果") == "查無" for x in s.st()["待查"])); s.assertEqual(s.st()["篇"]["A01"]["狀態"], "待作者審閱")
     def test_48_作者改到舊版檔_不蓋掉現行版(s):
-        s.tick(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); v = s.st()["場"]["S001"]["版"]; s.assertGreater(v, 1); f = s.w / "作品/P01/正文/S001/v1.md"; f.write_text("作者改了舊版。\n"); s.tick(1)
+        s.done(); s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); v = s.st()["場"]["S001"]["版"]; s.assertGreater(v, 1); f = s.w / "作品/P01/正文/S001/v1.md"; f.write_text("作者改了舊版。\n"); s.tick(1)
         sc = s.st()["場"]["S001"]; s.assertEqual(sc["版"], v); s.assertIn("舊版 v1", "".join(sc["殘留"])); s.assertIn("作者改了舊版", s.text(sc["末版"]))
     def test_49_換試筆後_重寫的稿子仍會被五種鏡頭看過並重新送審(s):
-        s.tick(); s.run_("say", "P01 改用試筆 3"); s.tick(1); d = s.st(); s.assertEqual(d["巡迴"], {}); s.assertFalse((s.w / "作品/P01/帳本/S002.yaml").exists()); s.tick(); s.assertIn("重讀:全書1", s.st()["巡迴"]); s.assertEqual(s.st()["篇"]["A01"]["送審版"], 2)
+        s.done(); s.run_("say", "P01 改用試筆 3"); s.tick(1); d = s.st(); s.assertEqual(d["巡迴"], {}); s.assertFalse((s.w / "作品/P01/帳本/S002.yaml").exists()); s.tick(); s.assertIn("重讀:全書1", s.st()["巡迴"]); s.assertEqual(s.st()["篇"]["A01"]["送審版"], 2)
     def test_50_收斂後反覆喚醒_不產生提交(s):
-        s.tick(); s.tick(); g = lambda: subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=s.w, capture_output=True, text=True).stdout; a = g(); s.tick(); s.tick(); s.assertEqual(a, g())
+        s.done(); s.tick(); g = lambda: subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=s.w, capture_output=True, text=True).stdout; a = g(); s.tick(); s.tick(); s.assertEqual(a, g())
     def test_51_寫手與查核員拿得到時空(s):
         s.tick(12); xs = [p.read_text() for p in (s.w / "系統/執行/呼叫").glob("*/輸入.md")]; s.assertTrue([x for x in xs if "【場景卡】" in x and "【時空】" in x]); s.assertTrue([x for x in xs if "【待查正文】" in x and "【時空】" in x])
         ws = __import__("importlib").import_module("nov") if sys.path.insert(0, str(NOV.parent)) is None else None; w = ws.WS(s.w); d = w.y("作品/P01/設定.yaml"); d["characters"].append({**d["characters"][0], "name": "丙丁"}); d["relations"] = [{"a": "甲乙", "b": "丙丁", "a_to_b": "欠他錢", "b_to_a": "不知道"}]; w.wy("作品/P01/設定.yaml", d)
@@ -187,7 +192,7 @@ class T(unittest.TestCase):
         for _ in range(4): ws.lookup("P01", "某地某年的公車票價", "t")
         s.assertEqual(n, [0, 1])
     def test_58_回答待作者的指示後_舊的那則會結案(s):
-        s.tick(); s.run_("say", "結尾要用哪一種比較好"); s.tick(1); g = lambda i: yaml.safe_load((s.w / f"系統/指令/I{i:04d}.yaml").read_text())["狀態"]; s.assertEqual(g(1), "待作者"); s.run_("say", "選第二種"); s.tick(1); s.assertEqual(g(1), "已完成"); s.assertIn("I0002 接手", s.reply(1))
+        s.done(); s.run_("say", "結尾要用哪一種比較好"); s.tick(1); g = lambda i: yaml.safe_load((s.w / f"系統/指令/I{i:04d}.yaml").read_text())["狀態"]; s.assertEqual(g(1), "待作者"); s.run_("say", "選第二種"); s.tick(1); s.assertEqual(g(1), "已完成"); s.assertIn("I0002 接手", s.reply(1))
     def test_59_直接改規則檔與加入對照作品_鏡頭會重新看(s):
         s.tick(400); a = {k: v["次"] for k, v in s.st()["巡迴"].items()}; f = s.w / "作者/規則/全域.md"; f.write_text(f.read_text() + "- 不要寫下雨\n"); s.tick(400); b = {k: v["次"] for k, v in s.st()["巡迴"].items()}
         for k in a: s.assertGreater(b[k], a[k], k)
@@ -206,40 +211,40 @@ class T(unittest.TestCase):
     def bib(s): return yaml.safe_load((s.w / "作品/P01/設定集.yaml").read_text())
     def packs(s): return [(d.name, (d / "系統.md").read_text(), (d / "輸入.md").read_text()) for d in (s.w / "系統/執行/呼叫").iterdir()]
     def test_63_設定集在篇章之前建立_每章寫完維護一次(s):
-        s.tick(2); s.assertTrue(s.bib()["條目"]); s.assertEqual(s.st()["規劃待辦"], ["篇章"]); s.tick(); b = s.bib(); s.assertIn("C01", b["維護"]); s.assertTrue(b["條目"][0]["現況"]); s.assertTrue((s.w / "作者/審閱/P01-設定集.md").exists())
+        s.tick(3); s.assertTrue(s.bib()["條目"]); s.assertEqual(s.st()["規劃待辦"], ["角色起點", "篇章"]); s.tick(); b = s.bib(); s.assertIn("C01", b["維護"]); s.assertTrue(b["條目"][0]["現況"]); s.assertTrue((s.w / "作者/審閱/P01-設定集.md").exists())
         s.assertIn("✓", (s.w / "作者/審閱/P01-設定集.md").read_text()); n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
     def test_64_只有該看的角色拿得到設定集(s):
-        s.tick(); g = lambda k: [u for _, y, u in s.packs() if y.startswith(k)]
+        s.done(); g = lambda k: [u for _, y, u in s.packs() if y.startswith(k)]
         for k in ("你是小說作者", "你核對一段新寫的小說", "你是長篇小說的規劃者"): s.assertTrue(any("【設定集】" in u for u in g(k)), k)
         for k in ("你是一位讀很多小說", "你比較同一場小說", "你是獨立的小說評論者", "你從已完成的小說"): s.assertTrue(g(k), k); s.assertFalse(any("【設定集】" in u for u in g(k)), k)
     def test_65_現況只給後面的場景_原句不在就失效(s):
-        s.tick(); sys.path.insert(0, str(H.parent)); import nov; w = nov.WS(s.w); w.work = "P01"; st = s.st(); a, b = st["順序"][:2]; r = s.bib(); q = w.text("P01", st, a)[:12]
-        r["條目"][0]["現況"] = [{"據": a, "版": st["場"][a]["版"], "原句": q, "內容": "屋頂破了"}]; r["條目"][0].update(always=True); w.wy(w.bp("P01"), r)
+        s.done(); sys.path.insert(0, str(H.parent)); import nov; w = nov.WS(s.w); w.work = "P01"; st = s.st(); a, b = st["順序"][:2]; r = s.bib(); q = w.text("P01", st, a)[:12]
+        r["條目"][0]["現況"] = [{"據": a, "版": st["場"][a]["版"], "原句": q, "內容": "屋頂破了", "號": "F900"}]; r["條目"][0].update(always=True); w.wy(w.bp("P01"), r)
         s.assertNotIn("屋頂破了", w.bible("P01", st, a)[1]); s.assertIn("屋頂破了", w.bible("P01", st, a, own=True)[1]); s.assertIn("屋頂破了", w.bible("P01", st, b)[1])
         r["條目"][0]["現況"][0].update(版=99, 原句="正文裡沒有的句子"); w.wy(w.bp("P01"), r); s.assertNotIn("屋頂破了", w.bible("P01", st, b)[1])
         r["條目"][0]["secret"] = True; w.wy(w.bp("P01"), r); s.assertNotIn(r["條目"][0]["body"], w.bible("P01", st, b)[1]); s.assertIn(r["條目"][0]["body"], w.bible("P01", st, full=True)[1])
     def test_66_正文改過_下次送審前重新維護(s):
-        s.tick(); old = s.bib()["維護"]["C01"]; s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); new = s.bib()["維護"]["C01"]; s.assertNotEqual(old, new); s.assertEqual(new, {k: s.st()["場"][k]["版"] for k in new})
+        s.done(); old = s.bib()["維護"]["C01"]; s.run_("say", "S001 那場請改短一點"); s.tick(FAKE_BETTER="平手"); new = s.bib()["維護"]["C01"]; s.assertNotEqual(old, new); s.assertEqual(new, {k: s.st()["場"][k]["版"] for k in new})
     def test_67_作者改地圖_整條重寫並驗收(s):
-        s.tick(); s.run_("say", "把地圖改大一點"); s.tick(); e = s.bib()["條目"][0]; s.assertEqual(e["起"], {"據": "計畫"}); s.assertIn("設定集", (s.w / "作品/P01/審核/I0001-設定變更.yaml").read_text()); s.assertIn("驗收：達成", s.reply(1))
+        s.done(); s.run_("say", "把地圖改大一點"); s.tick(); e = s.bib()["條目"][0]; s.assertEqual(e["起"], {"據": "計畫"}); s.assertIn("設定集", (s.w / "作品/P01/審核/I0001-設定變更.yaml").read_text()); s.assertIn("驗收：達成", s.reply(1))
     def test_77_改章名_不會弄壞章編號(s):
-        s.tick(); s.run_("say", "把章名改掉"); s.tick(); st = s.st(); ch = st["場"]["S001"]["章"]; s.assertEqual(st["章"][ch]["名"], "新的章名"); s.assertIn("新的章名", (s.w / "作品/P01/規劃/全書.yaml").read_text()); s.assertEqual(yaml.safe_load((s.w / "作品/P01/規劃/場景/S001.yaml").read_text())["chapter"], ch); s.assertIn("新的章名", (s.w / "作品/P01/審核/I0001-設定變更.yaml").read_text())
+        s.done(); s.run_("say", "把章名改掉"); s.tick(); st = s.st(); ch = st["場"]["S001"]["章"]; s.assertEqual(st["章"][ch]["名"], "新的章名"); s.assertIn("新的章名", (s.w / "作品/P01/規劃/全書.yaml").read_text()); s.assertEqual(yaml.safe_load((s.w / "作品/P01/規劃/場景/S001.yaml").read_text())["chapter"], ch); s.assertIn("新的章名", (s.w / "作品/P01/審核/I0001-設定變更.yaml").read_text())
     def test_68_正文和設定集衝突_排進改稿(s):
         s.tick(FAKE_CONFLICT="1"); s.assertTrue([x for x in s.st()["深化"] if "和設定集" in x["目標"]])
     def test_78_該改的是設定_就改條目不動正文(s):
         s.tick(FAKE_CONFLICT="設定"); b = s.bib()["條目"]; s.assertTrue([e for e in b if e.get("修訂") and e["修訂"][0]["原"] != "" and e["修訂"][0]["章"] == "C01"]); s.assertFalse([x for x in s.st()["深化"] if "和設定集" in x["目標"]])
     def test_79_改稿者認為不必改_不存新版也不評比(s):
-        s.tick(); v = s.st()["場"]["S001"]["版"]; s.run_("say", "S001 請改短一點"); s.tick(FAKE_SAME="1", FAKE_BETTER="平手"); x = s.st()["場"]["S001"]; s.assertEqual((x["版"], x["末版"], x["狀態"]), (v, v, "完成")); s.assertEqual(x["目標"], []); s.assertIn("驗收：達成", s.reply(1)); d = s.w / "作品/P01/審核"; s.assertTrue(list(d.glob("S001-未改-*"))); s.assertFalse(list(d.glob("S001-比較-*")))
+        s.done(); v = s.st()["場"]["S001"]["版"]; s.run_("say", "S001 請改短一點"); s.tick(FAKE_SAME="1", FAKE_BETTER="平手"); x = s.st()["場"]["S001"]; s.assertEqual((x["版"], x["末版"], x["狀態"]), (v, v, "完成")); s.assertEqual(x["目標"], []); s.assertIn("驗收：達成", s.reply(1)); d = s.w / "作品/P01/審核"; s.assertTrue(list(d.glob("S001-未改-*"))); s.assertFalse(list(d.glob("S001-比較-*")))
         s.assertTrue(any("全文（改稿者判斷不必改）" in u for _, y, u in s.packs()))
     def test_80_必改而改稿者不動_走到上限後列為殘留(s):
         s.tick(FAKE_MUST="1", FAKE_SAME="1"); x = s.st()["場"]["S001"]; s.assertEqual((x["版"], x["狀態"]), (1, "完成")); s.assertTrue(x["殘留"])
     def test_81_兩則要求改到同一場_驗收時知道另一則(s):
-        s.tick(); s.run_("say", "S001 請改短一點"); s.run_("say", "S001 請多一點雨"); s.tick(FAKE_BETTER="平手"); g = [u for _, y, u in s.packs() if "【完成條件】" in u and "這段期間作者另外要求的事" in u]
+        s.done(); s.run_("say", "S001 請改短一點"); s.run_("say", "S001 請多一點雨"); s.tick(FAKE_BETTER="平手"); g = [u for _, y, u in s.packs() if "【完成條件】" in u and "這段期間作者另外要求的事" in u]
         s.assertTrue(any("請改短一點" in u.split("這段期間作者另外要求的事")[1].split("\n\n【")[0] for u in g)); s.assertTrue(any("請多一點雨" in u.split("這段期間作者另外要求的事")[1].split("\n\n【")[0] for u in g))
     def test_82_場景欄帶說明_照樣排進去並拆成各場(s):
         s.tick(80, FAKE_LABEL="1"); x = [i for i in s.st()["深化"] if i["鏡頭"] == "評論" and "〔S001、S002 的開頭〕" in i["目標"]]; s.assertEqual({i["場"] for i in x}, {"S001", "S002"})
     def test_83_同一章再維護_沒重報的弧線步驟不會消失(s):
-        s.tick(); r = s.bib(); r["維護"] = {}; (s.w / "作品/P01/設定集.yaml").write_text(yaml.safe_dump(r, allow_unicode=True, sort_keys=False)); subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "x"], cwd=s.w, check=True)
+        s.done(); r = s.bib(); r["維護"] = {}; (s.w / "作品/P01/設定集.yaml").write_text(yaml.safe_dump(r, allow_unicode=True, sort_keys=False)); subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "x"], cwd=s.w, check=True)
         s.assertIn("✓", (s.w / "作者/審閱/P01-設定集.md").read_text()); s.tick(FAKE_NOARC="1"); s.assertIn("C01", s.bib()["維護"]); s.assertIn("✓", (s.w / "作者/審閱/P01-設定集.md").read_text())
     def test_84_待決事項編號不重複(s):
         s.tick(FAKE_DEC="1"); d = [x["編號"] for x in s.st()["決策"]]; s.assertGreater(len(d), 2); s.assertEqual(d, [f"D{i:02d}" for i in range(1, len(d) + 1)])
@@ -248,9 +253,9 @@ class T(unittest.TestCase):
         while "巡迴" not in s.st() and not [x for x in s.st().get("深化", []) if x["狀態"] == "採用"]: s.tick(1, FAKE_CONFLICT="1", FAKE_DEEP="1", FAKE_BETTER_NEW="1")
         s.assertTrue([x for x in s.st()["深化"] if x["狀態"] == "採用" and "和設定集" in x["目標"]]); s.assertNotIn("巡迴", s.st())
     def test_69_只裝舊版的作品_會補建設定集並補維護(s):
-        s.tick(); (s.w / "作品/P01/設定集.yaml").unlink(); subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "x"], cwd=s.w, check=True); s.tick(); s.assertIn("C01", s.bib()["維護"]); s.assertEqual(s.st()["規劃待辦"], [])
+        s.done(); (s.w / "作品/P01/設定集.yaml").unlink(); subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "x"], cwd=s.w, check=True); s.tick(); s.assertIn("C01", s.bib()["維護"]); s.assertEqual(s.st()["規劃待辦"], [])
     def test_70_回到去過的地方_帶上那裡發生過的事(s):
-        s.tick(); sys.path.insert(0, str(H.parent)); import nov; w = nov.WS(s.w); w.work = "P01"; st = s.st(); a, b = st["順序"][:2]
+        s.done(); sys.path.insert(0, str(H.parent)); import nov; w = nov.WS(s.w); w.work = "P01"; st = s.st(); a, b = st["順序"][:2]
         for x in (a, b): c = w.card("P01", x); c["where"] = "碼頭邊的倉庫"; w.wy(f"作品/P01/規劃/場景/{x}.yaml", c)
         r = s.bib(); r["條目"].append({**r["條目"][0], "name": "舊倉庫", "keys": ["倉庫"], "kind": "地理"}); w.wy(w.bp("P01"), r)
         w.wy(f"作品/P01/帳本/{a}.yaml", {"summary": "", "entries": [{"kind": "事實", "who": ["路人"], "known_by": ["路人"], "content": "倉庫的門壞了", "quote": "q"}]}); s.assertIn("倉庫的門壞了", w.facts("P01", st, b, ["甲乙"]))
@@ -268,16 +273,106 @@ class T(unittest.TestCase):
     def test_72_兩份風格疊加_各標範圍_依順序(s):
         s.style("甲風", 每場考據最多輪數=1, 月上限_USD=9999, 鏡頭比重={"重讀": 2}); s.style("乙風", 每場考據最多輪數=2, 鏡頭比重={"重讀": 3, "考據": 5}); (s.w / "作品/P01/風格/順序.yaml").write_text("順序: [乙風, 甲風]\n")
         sys.path.insert(0, str(H.parent)); import nov; w = nov.WS(s.w); w.work = "P01"; c = w.cfg; s.assertEqual((c["每場考據最多輪數"], c["鏡頭比重"]), (2, {"重讀": 3, "考據": 5})); s.assertNotEqual(c["月上限_USD"], 9999)
-        s.tick(); y = next(y for _, y, _ in s.packs() if y.startswith("你是小說作者")); s.assertLess(y.index("〔乙風〕管：乙風管的事"), y.index("〔甲風〕管：甲風管的事")); s.assertTrue(any("【甲風痕跡】" in u and "【乙風痕跡】" in u for _, y, u in s.packs() if y.startswith("你是小說作者")))
+        s.tick(200); y = next(y for _, y, _ in s.packs() if y.startswith("你是小說作者")); s.assertLess(y.index("〔乙風〕管：乙風管的事"), y.index("〔甲風〕管：甲風管的事")); s.assertTrue(any("【甲風痕跡】" in u and "【乙風痕跡】" in u for _, y, u in s.packs() if y.startswith("你是小說作者")))
         s.assertTrue(all("【本作風格】" not in y for _, y, _ in s.packs() if y.startswith("你是一位讀很多小說"))); n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
     def test_73_移除風格後_輸入回到原樣(s):
         s.style("甲風"); import shutil; shutil.rmtree(s.w / "作品/P01/風格"); s.tick(); s.assertFalse(any("【本作風格】" in y or "痕跡】" in u for _, y, u in s.packs()))
     def test_74_中途裝風格_補紀錄_對齊未寫場景_會停(s):
-        s.tick(); n = s.calls(); s.style("甲風"); f = s.w / "作品/P01/進度.yaml"; st = s.st(); st["規劃待辦"].append("風格對齊")
+        s.done(); n = s.calls(); s.style("甲風"); f = s.w / "作品/P01/進度.yaml"; st = s.st(); st["規劃待辦"].append("風格對齊")
         for r in st["巡迴"].values(): r.update(空手=0, 重置於=r["次"])
         f.write_text(yaml.safe_dump(st, allow_unicode=True, sort_keys=False)); subprocess.run("git add -A && git -c user.name=a -c user.email=a@a commit -qm x", shell=True, cwd=s.w, check=True)
         s.tick(); s.tick(); s.assertGreater(s.calls(), n); s.assertFalse(s.st()["規劃待辦"]); s.assertTrue((s.w / "作品/P01/風格/甲風/紀錄/S001.yaml").exists()); m = s.calls(); s.tick(); s.assertEqual(m, s.calls())
     def test_75_改稿後_附加紀錄跟著新版重抽(s):
-        s.style("甲風"); [s.tick(FAKE_BETTER_NEW="1", FAKE_DEEP="1") for _ in range(4)]; x = s.st()["場"]["S001"]; s.assertGreater(x["版"], 1); s.assertEqual(yaml.safe_load((s.w / "作品/P01/風格/甲風/紀錄/S001.yaml").read_text())["依據版本"], x["版"])
+        s.style("甲風"); [s.tick(FAKE_BETTER_NEW="1", FAKE_DEEP="1") for _ in range(8)]; x = s.st()["場"]["S001"]; s.assertGreater(x["版"], 1); s.assertEqual(yaml.safe_load((s.w / "作品/P01/風格/甲風/紀錄/S001.yaml").read_text())["依據版本"], x["版"])
+
+    # ---------- 設定集的事實、角色檔、對帳 ----------
+    def ws(s):
+        sys.path.insert(0, str(H.parent)); import nov; w = nov.WS(s.w); w.work = "P01"; return w
+    def test_85_事實可以被取代_取代它的失效時會恢復(s):
+        s.done(); w = s.ws(); st = s.st(); a, b = st["順序"][:2]; r = s.bib(); f = lambda n, x, t, **k: {"號": n, "據": x, "版": st["場"][x]["版"], "原句": w.text("P01", st, x)[:12], "內容": t, **k}
+        r["條目"][0].update(現況=[f("F901", a, "門鎖壞了"), f("F902", b, "門鎖修好了", 取代=["F901"])], always=True); w.wy(w.bp("P01"), r); full = lambda **k: w.bible("P01", st, full=True, **k)[1]
+        s.assertIn("門鎖修好了", full()); s.assertNotIn("門鎖壞了", full()); s.assertIn("門鎖壞了", w.bible("P01", st, b)[1])
+        r["條目"][0]["現況"][1].update(版=99, 原句="已經不在的句子"); w.wy(w.bp("P01"), r); s.assertIn("門鎖壞了", full()); s.assertNotIn("門鎖修好了", full())
+    def test_86_弧線打勾寫實際發生的樣子_不把計畫當成發生過(s):
+        s.done(); w = s.ws(); t = w.arcs("P01", s.st())[1]; s.assertIn("實際寫成：假的actual欄位", t); s.assertIn("不算發生過", t)
+    def test_87_半形標點也對得上_真的對不上會重抽並告訴作者(s):
+        w = s.ws(); s.assertEqual(w.norm("他說,「好!」走了"), w.norm("他說，「好！」走了")); out = s.tick(FAKE_LOSE="1"); s.assertIn("重抽一次", out)
+        s.assertGreater(s.st()["場"]["S001"]["漏記"], 0); s.assertIn("對不上", (s.w / "作者/狀況.md").read_text()); s.assertIn("對不上正文", s.run_("doctor").stdout)
+    def test_88_對帳會改正也會補漏_改完存檔(s):
+        s.tick(FAKE_AUDIT="1"); b = yaml.safe_load((s.w / "作品/P01/帳本/S001.yaml").read_text())["entries"]; s.assertEqual(b[0]["content"], "對帳後的說法"); s.assertTrue(any(e.get("補") for x in s.st()["順序"] for e in yaml.safe_load((s.w / f"作品/P01/帳本/{x}.yaml").read_text())["entries"]))
+        s.assertEqual(set(s.st()["對帳"]), set(s.bib()["維護"])); n = s.calls(); s.tick(FAKE_AUDIT="1"); s.assertEqual(n, s.calls())
+    def test_89_角色檔只給那一場之前的_信錯的會註明(s):
+        s.done(); w = s.ws(); st = s.st(); a, b = st["順序"][:2]; f = s.w / f"作品/P01/角色/{a}.yaml"; d = yaml.safe_load(f.read_text()); d["items"][0]["beliefs"][0].update(content="門沒鎖", truth="錯"); f.write_text(yaml.safe_dump(d, allow_unicode=True))
+        s.assertNotIn("門沒鎖", w.minds("P01", st, a)[1]); t = w.minds("P01", st, b)[1]; s.assertIn("門沒鎖", t); s.assertIn("其實不對，他自己不知道", t); s.assertIn("開場前", t); s.assertTrue((s.w / "作者/審閱/P01-角色.md").exists())
+        u = [u for _, y, u in s.packs() if y.startswith("你是小說作者")]; s.assertTrue(all("【角色檔】" in x for x in u)); s.assertFalse(any("【角色檔】" in x for _, y, x in s.packs() if y.startswith(("你是獨立的小說評論者", "你比較同一場", "你是一位讀很多小說"))))
+        d["依據版本"] = 99; d["items"][0]["beliefs"][0]["quote"] = "正文裡沒有的句子"; f.write_text(yaml.safe_dump(d, allow_unicode=True)); w = s.ws(); s.assertNotIn("門沒鎖", w.minds("P01", st, b)[1])
+    def test_90_每章開寫前先加深設定(s):
+        s.done(); s.assertTrue(s.st()["已加深章"]); s.assertTrue(any(e.get("加深") or e.get("因") for e in s.bib()["條目"]))
+
+    # ---------- 作者的話 ----------
+    def test_91_說先停在這裡_真的停_不花錢(s):
+        s.tick(9); n = s.calls(); s.run_("say", "先停在這裡"); s.tick(); s.assertEqual(n, s.calls()); s.assertEqual(yaml.safe_load((s.w / "系統/狀態.yaml").read_text())["模式"], "全部暫停"); s.run_("say", "恢復"); s.tick(3); s.assertGreater(s.calls(), n)
+        s.run_("say", "我累了，先不要動它"); s.tick(); s.assertEqual(yaml.safe_load((s.w / "系統/狀態.yaml").read_text())["模式"], "全部暫停"); s.assertIn("已全部暫停", s.reply(3))
+    def edited(s):
+        s.done(); s.run_("say", "S001 的開頭改掉"); s.tick(200, FAKE_BETTER_NEW="1", FAKE_VERDICT="達成"); s.assertGreater(s.st()["場"]["S001"]["版"], 1); return s.w / "作品/P01/正文/S001"
+    def test_92_上一版比較好_程式直接換回去(s):
+        d = s.edited(); n = sum(l.startswith("你修改一場小說") for l in s.log.read_text().splitlines()); s.run_("say", "上一版比較好"); s.tick(1); sc = s.st()["場"]["S001"]; s.assertEqual((d / f"v{sc['版']}.md").read_text(), (d / "v1.md").read_text())
+        s.assertEqual(n, sum(l.startswith("你修改一場小說") for l in s.log.read_text().splitlines())); s.assertIn("已換回 v1", s.reply(2))
+    def test_93_保留新的又要換回舊的_改稿者拿得到舊版全文(s):
+        d = s.edited(); s.run_("say", "回到上一版，但新的對話留著"); s.tick(2); u = [u for _, y, u in s.packs() if "【先前的版本" in u]; s.assertTrue(u); s.assertIn((d / "v1.md").read_text().strip(), u[-1])
+    def test_94_撤回一則指示_規則與正文都回去(s):
+        s.done(); s.run_("say", "以後都不要下雨"); s.tick(1); s.assertIn("（I0001）", (s.w / "作者/規則/全域.md").read_text() + (s.w / "作者/規則/P01.md").read_text()); s.run_("say", "S001 的開頭改掉"); s.tick(200, FAKE_BETTER_NEW="1"); s.run_("say", "撤回 I0002"); s.tick(1); st = s.st()["場"]["S001"]; d = s.w / "作品/P01/正文/S001"
+        s.assertEqual((d / f"v{st['版']}.md").read_text(), (d / "v1.md").read_text()); s.assertIn("狀態：已撤回", s.reply(2)); s.run_("say", "第一則當作沒說過"); s.tick(1); s.assertNotIn("（I0001）", (s.w / "作者/規則/全域.md").read_text() + (s.w / "作者/規則/P01.md").read_text()); s.assertIn("狀態：已撤回", s.reply(1))
+    def test_95_撤回改設定的指示(s):
+        s.done(); a = (s.w / "作品/P01/設定.yaml").read_text(); s.run_("say", "時空改到海邊"); s.tick(3); s.assertNotEqual(a, (s.w / "作品/P01/設定.yaml").read_text()); s.run_("say", "撤回 I0001"); s.tick(1); s.assertEqual(a, (s.w / "作品/P01/設定.yaml").read_text())
+    def test_96_試寫不動正文_採用才換上(s):
+        s.done(); v = s.st()["場"]["S001"]["版"]; s.run_("say", "先試寫一版熱鬧的給我看"); s.tick(2); st = s.st(); s.assertEqual(st["場"]["S001"]["版"], v); s.assertEqual(st["試寫"][0]["狀態"], "待作者"); t = (s.w / "作者/審閱/P01-試寫/T01-1.md").read_text().strip(); s.assertIn("選試寫", (s.w / "作者/狀況.md").read_text())
+        s.tick(); n = len(s.packs()); s.assertFalse(any(t in u for _, _, u in s.packs())); s.run_("say", "採用 T01-1"); s.tick(1); sc = s.st()["場"]["S001"]; s.assertEqual((s.w / f"作品/P01/正文/S001/v{sc['版']}.md").read_text().strip(), t); s.run_("say", "採用 T09"); s.tick(1); s.assertIn("已拒絕", s.reply(3))
+    def test_97_新規則要等下一場做到才算完成(s):
+        s.tick(17); w = [x for x in s.st()["順序"] if s.st()["場"][x]["版"]]; s.assertLess(len(w), 4); s.run_("say", "以後都不要寫夢"); s.tick(1); s.assertIn("狀態：執行中", s.reply(1)); s.tick(200); s.assertIn("已經做到", s.reply(1)); s.assertIn("狀態：已完成", s.reply(1)); s.assertFalse(s.st()["待驗規則"])
+    def test_98_新規則沒做到_安排改正(s):
+        s.tick(17); s.run_("say", "以後都不要寫夢"); s.tick(12, FAKE_RULE="未達成"); s.assertIn("沒有做到", s.reply(1)); s.tick(200); s.assertIn("狀態：已完成", s.reply(1))
+    def test_99_不劇透_沒說讀到哪裡就不答_說了只看得到那裡為止(s):
+        s.done(); o = s.run_("ask", "後來怎麼了").stdout; s.assertIn("還沒說讀到哪裡", o); s.run_("say", "讀到 第一章第一場"); s.tick(1); s.assertIn("第1章第1場", (s.w / "作者/狀況.md").read_text()); s.run_("ask", "後來怎麼了"); w = s.ws(); st = s.st(); a, b = st["順序"][:2]
+        u = [u for _, y, u in s.packs() if y.startswith("你回答作者關於")][-1]; s.assertIn(w.text("P01", st, a)[:14], u); s.assertNotIn(w.text("P01", st, b)[:14], u)
+    def test_100_逐章參與_寫完一章停下來等(s):
+        s.run_("say", "P01 參與：逐章"); s.tick(200); s.run_("say", "P01 用方向 1"); s.tick(200); st = s.st(); s.assertTrue(all(st["場"][x]["版"] == 0 for x in st["順序"] if st["場"][x]["章"] != "C01")); s.assertIn("讀到 第1章", (s.w / "作者/狀況.md").read_text()); s.run_("say", "讀到 第一章"); s.tick(200); s.assertTrue(all(x["版"] for x in s.st()["場"].values()))
+    def test_101_說太擠_換成每千字的目標_寫手看得到(s):
+        s.done(); s.run_("say", "之後不要這樣，太擠了"); s.tick(1); m = yaml.safe_load((s.w / "作品/P01/作品.yaml").read_text())["密度"]; s.assertGreater(m["變化"], 0); w = s.ws(); st = s.st(); s.assertIn("改變局面的事", dict(w.pack("寫手", "P01", st, "S001"))["密度"])
+    def test_102_新增一章並把場景移過去_章的順序正確(s):
+        s.done(); s.run_("say", "後半移到新的一章"); s.tick(1); st = s.st(); w = s.ws(); g = w.layout(st); s.assertEqual([len(x) for x in g.values()][:2], [1, 2]); k = list(g)[1]; s.assertEqual(st["章"][k]["名"], "搬完之後"); s.assertEqual(list(st["章"])[1], k); s.assertEqual(st["場"]["S002"]["章"], k); s.assertEqual(w.card("P01", "S002")["chapter"], k)
+        s.tick(200); s.assertTrue(all(x["狀態"] == "完成" for x in s.st()["場"].values())); s.run_("say", "撤回 I0001"); s.tick(1); s.assertIn("狀態：已撤回", s.reply(1))
+    def test_103_認得第幾章第幾場(s):
+        s.done(); w = s.ws(); st = s.st(); o = st["順序"]; s.assertEqual(w.find_spots(st, "第一章第二場的對話"), [o[1]]); s.assertEqual(w.find_spots(st, "第三場"), [o[2]]); s.assertEqual(w.find_spots(st, "第二章太趕"), o[2:4]); s.assertEqual(w.spot(st, o[3]), "第2章第2場")
+    def test_104_大事先問_等選方向與確認決策(s):
+        s.run_("say", "P01 參與：大事先問"); out = s.tick(200); s.assertIn("用方向", out); s.assertEqual(s.st()["規劃待辦"][0], "定位"); s.run_("say", "P01 用方向 1"); s.tick(200); s.assertFalse(s.st()["規劃待辦"]); s.assertTrue((s.w / "作者/審閱/P01-開案摘要.md").exists())
+    def test_105_自動推送到遠端(s):
+        r = Path(s.t.name) / "remote.git"; subprocess.run(["git", "init", "-q", "--bare", str(r)], check=True); subprocess.run(["git", "remote", "add", "origin", str(r)], cwd=s.w, check=True); s.cfg(自動推送=True); s.assertIn("已推送", s.tick(1)); s.assertIn("main", subprocess.run(["git", "branch"], cwd=r, capture_output=True, text=True).stdout)
+    def test_106_可讀版只收檢查完的版本(s):
+        s.done(); f = s.w / "作者/最新/P01.md"; a = f.read_text(); s.assertIn("第1章", a); s.run_("say", "S001 的開頭改掉"); s.tick(2, FAKE_BETTER_NEW="1"); s.assertEqual(s.st()["場"]["S001"]["狀態"], "待複核"); s.assertEqual(a, f.read_text()); s.tick(200, FAKE_BETTER_NEW="1"); s.assertNotEqual(a, f.read_text())
+
+    def test_107_喜歡一段_整段的句子都保留(s):
+        s.done(); w = s.ws(); x = "他從門口走進來了。\n「你今天很早。」她說話了。\n「我一點也不早！」\n他坐下來喝茶。然後走了出去。"
+        s.assertEqual(w.passage(x, "「你今天很早。」", "他坐下來喝茶。"), ["「你今天很早。」", "她說話了。", "「我一點也不早！」", "他坐下來喝茶。"]); s.assertEqual(w.passage(x, "他坐下來喝茶", ""), ["他坐下來喝茶。"]); s.assertEqual(w.passage(x, "沒有這句話", ""), [])
+        s.assertIn("還沒說讀到哪裡", w.reach("P01", s.st())); s.run_("say", "讀到 第一章"); s.tick(1); s.assertIn("讀到第1章第2場", s.ws().reach("P01", s.st()))
+
+    def test_108_人物特徵用挑的_整組一樣要看得出來_舊作品照樣讀(s):
+        sys.path.insert(0, str(NOV.parent)); import cast
+        old = {"name": "甲", "basics": "搬運工", "want": "", "avoids_by": "轉移話題", "misjudges": "以為乙在生氣", "boundary": "不欠錢", "speech": "短", "speech_samples": []}
+        t = cast.person(old); s.assertIn("遇到難處時：轉移話題", t); s.assertIn("不肯做的事：不欠錢", t); s.assertNotIn("想要", t); s.assertNotIn("性情", t)
+        cast.set_field(old, "traits", "遇到難處時：當面講清楚"); s.assertEqual([x["what"] for x in cast.traits(old) if x["kind"] == "遇到難處時"], ["當面講清楚"]); s.assertIn("以為乙在生氣", cast.person(old))
+        cast.set_field(old, "traits", "常看錯的事："); s.assertNotIn("以為乙在生氣", cast.person(old)); s.assertNotIn("avoids_by", old)
+        g = lambda n, *k: {"name": n, "basics": "", "traits": [{"kind": x, "what": "某事"} for x in k]}
+        s.assertTrue(cast.same_mold([g("甲", "祕密"), g("乙", "祕密"), g("丙", "祕密"), g("丁", "本事")])); s.assertFalse(cast.same_mold([g("甲", "祕密"), g("乙", "祕密"), g("丙", "執念"), g("丁", "本事")])); s.assertTrue(cast.same_mold([g("甲", "祕密", "本事", "往事", "缺點", "習慣"), g("乙"), g("丙"), g("丁")]))
+        s.assertTrue(cast.same_arcs([{"who": x} for x in "甲乙丙丁"], [g(x) for x in "甲乙丙丁"])); s.assertFalse(cast.same_arcs([{"who": x} for x in "甲乙丙"], [g(x) for x in "甲乙丙丁"]))
+    def test_109_改贏了但把人寫成另一種人_不採用(s):
+        s.tick(20); s.tick(200, FAKE_DEEP="1", FAKE_BETTER_NEW="1", FAKE_ODD="1"); xs = [x for x in s.st()["深化"] if x["狀態"] in ("採用", "未採用")]; s.assertTrue(xs); s.assertFalse([x for x in xs if x["狀態"] == "採用"]); s.assertTrue(any("不像他" in x["理由"] for x in xs))
+
+    def test_110_舊格式只打勾的弧線_重新對正文(s):
+        s.done(); f = s.w / "作品/P01/規劃/全書.yaml"; p = yaml.safe_load(f.read_text()); r = [r for a in p["arcs"] for r in a["到達"]]; s.assertTrue(r)
+        for x in r: x.pop("實際")
+        f.write_text(yaml.safe_dump(p, allow_unicode=True)); s.git("commit", "-qam", "改成舊格式") if hasattr(s, "git") else subprocess.run(["git", "commit", "-qam", "x"], cwd=s.w, check=True)
+        s.tick(100); p = yaml.safe_load(f.read_text()); r = [r for a in p["arcs"] for r in a["到達"]]; s.assertTrue(r); s.assertTrue(all(x["實際"] for x in r))
+
 
 if __name__ == "__main__": unittest.main()

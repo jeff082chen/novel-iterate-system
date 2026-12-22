@@ -9,6 +9,7 @@ L = lambda x: {"type": "array", "items": x}
 E = lambda *v: {"type": "string", "enum": list(v)}
 CH = L(S(scene=T, goal=T))
 DEEP_SCHEMA = {
+    "人物走樣": S(items=L(S(who=T, quote=T, basis=T, note=T))),
     "考據規劃": S(items=L(S(aspect=E("服裝", "用品道具", "地點動線", "天氣光線", "飲食", "職業手藝", "制度價格", "用語", "時代"),
                        state=E("已寫但沒有根據", "寫得籠統", "該寫卻沒寫"), quote=T, question=T, why=T, goal=T))),
     "重讀": S(items=L(S(type=E("可先埋", "沒下文", "太齊", "吃書", "人物", "節奏", "擴充"), quotes=L(T), note=T, changes=CH))),
@@ -106,7 +107,7 @@ class Deep:
         if lens == "重讀":
             todo = "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in st["順序"] if st["場"][s]["狀態"] == "待寫")
             loose = "\n".join(f"[{s}] {e['content']}" for s in ids for e in self.y(P + f"帳本/{s}.yaml").get("entries", []) if e["kind"] in ("承諾", "異狀"))
-            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st), past, ("到目前為止的正文", full)], "重讀")
+            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st), ("還沒了結的任務與伏筆", self.open_threads(pid, st)), self.minds(pid, st, cap=8000), past, ("到目前為止的正文", full)], "重讀")
             for i in v["items"]:
                 good = [q for q in i["quotes"] if have(q)]
                 if len(good) < (2 if i["type"] == "吃書" else 1): continue
@@ -211,9 +212,14 @@ class Deep:
         mats = "\n".join(f"- {k['問題']}\n  {k['answer']}（適用：{k['valid_for']}）" for k in (self.y(f"共用/考據/{m}.yaml") for m in x["材料"]))
         n, m = self.size(self.text(pid, st, sid)), self.limit(pid, sid); room = "" if m >= 10 ** 9 or x.get("篇幅") else f"\n\n篇幅：這一場預定{c['length']}，原稿約 {n} 字。" + (f"改完不得超過 {int(min(m, n * (1 + self.cfg['考據增幅上限']))) if x['鏡頭'] == '考據' else m} 字。" if n < m else "已經超過預定，改完不得比原稿長：要加東西，就先刪掉作用重複的段落。")
         undone = "\n".join("- " + y["目標"].split("｜")[0][:200] for y in st["深化"] if y["場"] == sid and y["狀態"] == "作者還原")
-        return [("時空", self.world(pid)), self.bible(pid, st, sid, own=True), ("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), *self.extra("深化者", pid, st, sid), ("作者撤回過的改動（不要再做同樣的事）", undone), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
+        return [("時空", self.world(pid)), self.bible(pid, st, sid, own=True), ("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), self.minds(pid, st, sid, c["present"]), *self.extra("深化者", pid, st, sid), ("作者撤回過的改動（不要再做同樣的事）", undone), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
                 ("下一場的開頭", self.text(pid, st, nx)[:800] if nx else ""), ("作者規則", self.rules(pid)), ("此時不能說破", c.get("must_not_reveal", "")), ("考據材料", mats), ("原稿", self.text(pid, st, sid)),
                 ("必須保留", "\n".join("- " + k for k in [k for k in sc.get("保留", []) if self.norm(k) not in self.norm(x["目標"])] + sc.get("作者句", []))), ("目標", x["目標"] + room)]
+
+    def changed_people(self, pid, sid, old, new):
+        """比較的人偏愛會動腦、會耍嘴皮的版本。所以改贏了還要看：有沒有為了好看，把某個人寫成另一種人。"""
+        v, _ = self.call("查核員", [("人物設定", self.cast(pid, self.card(pid, sid)["present"])), ("原稿", old), ("新版", new), ("這次要交的", "只看一件事：新版比起原稿，有沒有把某個人改得和人物設定相反，而文字裡沒有給原因。例如嚴肅的人忽然跟著耍嘴皮，直來直往的人忽然拐彎抹角，靠力氣或照步驟做事的人忽然想出奇招，自私的人忽然體貼。原稿就已經這樣的不算；設定沒寫的小地方、講話更好笑但還是同一種人，不算。quote 逐字抄新版，basis 抄設定。沒有就交空清單。")], DEEP_SCHEMA["人物走樣"], f"人物走樣 {sid}{self.sha(new)[:6]}")
+        t = self.norm(new); return [x for x in v["items"] if self.norm(x["quote"]) and self.norm(x["quote"]) in t]
 
     def do_deep(self, pid, xids):
         """平行改多場、平行比較；結果回來後再依序寫入狀態。"""
@@ -229,6 +235,7 @@ class Deep:
             if x.get("篇幅"): d["達成檢查"] = "已解決"                      # 字數由程式量
             elif w == "平手" and x["類"] != "觀感":                           # 看不出優劣時，才另外問目標有沒有達成
                 g = self.call("評比者", self.pack("評比者", pid, st, x["場"], a=old, b=new, goals=x["目標"]), self.SCHEMA["評比"], f"{x['場']} {x['編號']}達成檢查")[0]; d["達成檢查"] = g["solved_b"]
+            if w == "新" or d.get("達成檢查") == "已解決": d["人物走樣"] = self.changed_people(pid, x["場"], old, new)
             return self.sha(str(b)), old, new, self.tagged(r, "回應"), (w, why, d)
         with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, xs))
         for x, (k, *_) in zip(xs, res): self.fresh(lambda: self.deep_blocks(pid, st, x), k)
@@ -236,8 +243,10 @@ class Deep:
             sid = x["場"]; sc = st["場"][sid]
             if not dl: x.update(狀態="未採用", 理由="改稿者認為照做會變差，交回原稿"); continue
             w, why, d = dl; solved = d.get("達成檢查") == "已解決"
-            take = not self.broke(sc, new) and (w == "新" or w == "平手" and solved and x["類"] != "觀感")      # 觀感類一定要贏；結構與材料類打平且達成目標即可
-            x["原版"] = sc["版"]; v = self.save_version(pid, st, sid, new, note, "完成", adopt=take); x.update(狀態="採用" if take else "未採用", 版=v, 勝出=w == "新", 理由=why[:300])
+            odd = d.get("人物走樣") or []
+            if odd: why = "把人改得不像他：" + "；".join(f"{y['who']}，{y['note']}" for y in odd)
+            take = not odd and not self.broke(sc, new) and (w == "新" or w == "平手" and solved and x["類"] != "觀感")      # 觀感類一定要贏；結構與材料類打平且達成目標即可
+            x["原版"] = sc["版"]; v = self.save_version(pid, st, sid, new, note, "完成", adopt=take, why=x["編號"]); x.update(狀態="採用" if take else "未採用", 版=v, 勝出=w == "新", 理由=why[:300])
             self.wy(P + f"審核/{sid}-深化-{x['編號']}.yaml", {"採用": take, "結果": w, **d, "未保住的句子": [q for q in sc.get("保留", []) if self.norm(q) not in self.norm(new)], "目標": x["目標"]})
             if not take: continue
             sc.update(未驗漂移=sc.get("未驗漂移", 0) + 1, 改輪=0, 待重驗=True, 保留=[q for q in sc.get("保留", []) if self.norm(q) in self.norm(new)])
