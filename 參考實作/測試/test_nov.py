@@ -195,5 +195,7 @@ class T(unittest.TestCase):
     def test_60_別的步驟成功不會解除停手(s):
         for _ in range(3): s.tick(FAKE_BAD="1")
         n = s.calls(); s.run_("say", "暫停深化"); s.tick(1); s.tick(FAKE_BAD="1"); s.assertEqual(n, s.calls())
+    def test_61_評論提過但沒贏的改動_列進審閱包(s):
+        s.tick(200, FAKE_DEEP="1", FAKE_BETTER="平手"); f = sorted((s.w / "作者/審閱").glob("P01-A01-v*/待決.md"))[-1].read_text(); s.assertRegex(f.split("沒有贏的地方")[1], r"- S001　")
 
 if __name__ == "__main__": unittest.main()

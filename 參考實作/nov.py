@@ -713,7 +713,9 @@ class WS(Deep):
             if n > self.limit(pid, s): res.append((s, f"約 {n} 字，超過你預定的{self.card(pid, s)['length']}。" + ("試過刪減，但比較時原稿較好，所以沒有採用" if any(x["場"] == s and x.get("篇幅") and x["狀態"] == "未採用" for x in st.get("深化", [])) else "還沒試過刪減") + "。要照字數硬刪，或接受現在的長度，請說一聲"))
         self.wr(D + "待決.md", f"# 需要你決定的事\n\n核准請在收件匣寫：核准 {pid} {aid} v{v}\n退修請寫：退修 {pid} {aid} v{v}｜你的意見\n\n## 影響較大的暫定設定\n\n"
                 + ("\n".join(f"- {d['編號']}　{d['claim']}\n  - 理由：{d['why']}\n  - 替代：{d['alternative']}" for d in dec) or "無")
-                + "\n\n核准這一篇不等於確認上列設定。要確認請寫「確認 D01」，要改就直接說。\n\n## 系統改了仍沒解決的問題\n\n" + ("\n".join(f"- {s}　{r}" for s, r in res) or "無") + "\n")
+                + "\n\n核准這一篇不等於確認上列設定。要確認請寫「確認 D01」，要改就直接說。\n\n## 系統改了仍沒解決的問題\n\n" + ("\n".join(f"- {s}　{r}" for s, r in res) or "無")
+                + "\n\n## 評論者提過、但改寫後沒有贏的地方\n\n這些常常不是一場戲改得好的問題，而是情節安排的問題。認同的話，直接在收件匣說要怎麼改規劃；評論全文在「" + f"{pid}-評論.md」。\n\n"
+                + ("\n".join(f"- {x['場']}　{x['目標'].replace('（評論）', '')}" for x in st.get("深化", []) if x["鏡頭"] == "評論" and x["狀態"] == "未採用" and not x.get("篇幅") and x["場"] in ids) or "無") + "\n")
         a.update(狀態="待作者審閱", 未送採用=0); self.wy(P + "進度.yaml", st)
 
     # ---------- 作者指令 ----------
