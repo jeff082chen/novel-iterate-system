@@ -84,7 +84,7 @@ class Deep:
             for u, ids in us.items():
                 if self.due(pid, st, lens, u, ids, first):
                     if lens == "對標":
-                        if "對標" not in st: return ("找對標", pid)
+                        if "對標" not in st or st["對標"] and not self.benchmarks(st): return ("找對標", pid)      # 原文檔不進版本庫，換機器後要重抓
                         if not self.benchmarks(st): break
                     if lens == "考據":
                         return ("考據規劃", pid, "、".join([k for k, v in us.items() if self.due(pid, st, lens, k, v, first)][:many]))
@@ -263,9 +263,10 @@ class Deep:
         """每次都小勝，累積起來仍可能變差。隔幾次採用就拿現行版和基準版直接比。"""
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); sc = st["場"][sid]; base = sc.get("基準版", 1); w, why, d = self.duel(pid, st, sid, self.text(pid, st, sid, base), self.text(pid, st, sid), "")
         self.wy(P + f"審核/{sid}-漂移-v{base}對v{sc['版']}.yaml", {"基準版": base, "現行版": sc["版"], "採用": w != "舊", "結果": w, **d})
+        if w == "舊" and self.broke(sc, self.text(pid, st, sid, base)): self.log(f"  漂移：{sid} 的舊版沒有作者留下的句子，不退回"); w = "作者句在新版"
         if w == "舊":
             for x in st.get("深化", []):
-                if x["場"] == sid and x["狀態"] == "採用" and x["版"] > base: x.update(狀態="未採用", 理由="漂移檢查退回")
+                if x["場"] == sid and x["狀態"] == "採用" and x["版"] > base: x.update(**({"狀態": "待做", "重排": True} if (x["類"] == "材料" or "（吃書）" in x["目標"]) and not x.get("重排") else {"狀態": "未採用", "理由": "漂移檢查退回"}))      # 事實更正不能跟著不見，重排一次
             sc.update(版=base, 狀態="待入帳"); self.log(f"  漂移：{sid} 退回 v{base}")
         else: sc["基準版"] = sc["版"]
         sc["未驗漂移"] = 0; self.wy(P + "進度.yaml", st)
@@ -307,8 +308,8 @@ class Deep:
     def style_stats(self, pid, st, ids):
         rows = ["場景｜字數｜平均句長｜句長標準差｜對話占比｜平均段長｜每千字比喻｜每千字破折號｜結尾句"]
         for s in ids:
-            t = self.text(pid, st, s); sen = [len(self.norm(x)) for x in re.split(r"[。！？]", t) if self.norm(x)]; dia = sum(map(len, re.findall(r"「[^」]*」", t))); ps = [p for p in t.split("\n") if p.strip()]; k = self.lint(t)
-            rows.append(f"{s}｜{k['字數']}｜{statistics.mean(sen):.0f}｜{statistics.pstdev(sen):.0f}｜{dia/len(t):.0%}｜{len(t)/len(ps):.0f}｜{k['每千字']['比喻']}｜{k['每千字']['破折號']}｜{re.split(r'(?<=[。！？」])', ps[-1].strip())[-2:][0][-40:]}")
+            t = self.text(pid, st, s); sen = [len(self.norm(x)) for x in re.split(r"[。！？]", t) if self.norm(x)]; dia = sum(map(len, re.findall(r"「[^」]*」", t))); ps = [p for p in t.split("\n") if p.strip()]; n = len(self.norm(t)) or 1; per = lambda r: round(len(re.findall(r, t)) * 1000 / n, 1)
+            rows.append(f"{s}｜{n}｜{statistics.mean(sen):.0f}｜{statistics.pstdev(sen):.0f}｜{dia/len(t):.0%}｜{len(t)/len(ps):.0f}｜{per(r'像是|好像|彷彿|宛如|如同|像[^。，]{1,12}(?:一樣|似的)')}｜{per('——')}｜{re.split(r'(?<=[。！？」])', ps[-1].strip())[-2:][0][-40:]}")
         return "\n".join(rows) + "\n跨場重複字串：" + "；".join(self.repeats({s: self.text(pid, st, s) for s in ids})[:15])
 
     def critic_page(self, unit, n, v):
@@ -320,5 +321,8 @@ class Deep:
         xs = [x for x in st.get("深化", []) if x["狀態"] != "待做"]; o = [f"# 迭代紀錄", "", f"提出並試改 {len(xs)} 項，採用 {sum(x['狀態']=='採用' for x in xs)} 項。沒有在匿名比較中勝出的都沒有採用。", ""]
         for l in LENS:
             y = [x for x in xs if x["鏡頭"] == l]; o.append(f"- {l}：試 {len(y)}，採用 {sum(x['狀態']=='採用' for x in y)}（其中 {sum(bool(x.get('拖累')) for x in y)} 項事後被讀者指為拖），已巡 {sum(r['次'] for k, r in st.get('巡迴', {}).items() if k.startswith(l))} 次")
-        for x in xs[::-1][:30]: o += ["", f"## {x['編號']} {x['場']} {x['鏡頭']}　{x['狀態']}", "", x["目標"].split("｜")[0], "", f"理由：{x.get('理由', '')}"]
+        ok = set(self.seen(pid, st)) if self.y(f"作品/{pid}/作品.yaml").get("劇透", "不劇透") == "不劇透" else set(st["場"])
+        for x in xs[::-1][:30]:
+            if x["場"] not in ok: o += ["", f"## {x['編號']} {self.spot(st, x['場']) if x['場'] in st['順序'] else x['場']} {x['鏡頭']}　{x['狀態']}", "", "這一場你還沒讀到，內容先不寫。說「讀到 第幾章」或「劇透：全看」就會列出來。"]; continue
+            o += ["", f"## {x['編號']} {self.spot(st, x['場']) if x['場'] in st['順序'] else x['場']} {x['鏡頭']}　{x['狀態']}", "", x["目標"].split("｜")[0], "", f"理由：{x.get('理由', '')}"]
         self.wr("作者/迭代紀錄.md", "\n".join(o) + "\n")

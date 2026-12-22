@@ -64,7 +64,7 @@ class Density:
         """把作者的話換成目標。回傳（目標, 說明）。scenes 空＝整部作品往後都照這樣。"""
         ids = [s for s in (d["scenes"] or st["順序"]) if s in st["場"] and st["場"][s]["版"]]; base_ids = [s for s in ref if s in st["場"] and st["場"][s]["版"]] or ids
         if base_ids: self.measure(pid, st, base_ids)
-        meta = self.y(f"作品/{pid}/作品.yaml"); now_ = self.rates(st, base_ids) or meta.get("密度") or {"變化": 1.2, "新資訊": 2.5, "線": 2}
+        meta = self.y(f"作品/{pid}/作品.yaml"); own = meta.get("密度") if not ref and not d["scenes"] else None; now_ = own and {a: own[a] for a in ("變化", "新資訊", "線")} or self.rates(st, base_ids) or meta.get("密度") or {"變化": 1.2, "新資訊": 2.5, "線": 2}
         goal = {a: round(max(0.3, now_[a] * STEP[d[k]]), 2) for a, k in (("變化", "changes"), ("新資訊", "info"), ("線", "threads"))}; goal["線"] = max(1.0, goal["線"])
         if not d["scenes"]: meta["密度"] = {**goal, "依據": "、".join(ref) or "目前寫出來的平均"}; self.wy(f"作品/{pid}/作品.yaml", meta)
         else:

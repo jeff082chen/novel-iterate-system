@@ -19,8 +19,8 @@ BIBLE_SCHEMA = {
     "設定維護": S(facts=L(S(name=T, fact=T, scene=T, quote=T, said_by=T, replaces=L(T), closed=B)), new_entries=L(S(**ENTRY, scene=T, quote=T)),
                 arcs=L(S(who=T, step=T, actual=T, scene=T, quote=T)), rest_steps=L(S(who=T, steps=L(T), why=T)),
                 conflicts=L(S(entry=T, scene=T, quote=T, note=T, fix={"type": "string", "enum": ["改正文", "改設定"]}, goal=T, body=T))),
-    "設定加深": S(more=L(S(name=T, add=T, scene=T, why=T)), new_entries=L(S(**ENTRY, scene=T, why=T)), settled=L(S(name=T, decision=T, why=T))),
-    "對帳": S(wrong=L(S(no=T, problem={"type": "string", "enum": ["正文沒有", "與正文相反", "這個人不可能知道"]}, detail=T, fix=T)),
+    "設定加深": S(more=L(S(name=T, add=T, scene=T, why=T)), new_entries=L(S(**ENTRY, scene=T, why=T)), settled=L(S(name=T, decision=T, left=T, why=T))),
+    "對帳": S(wrong=L(S(no=T, problem={"type": "string", "enum": ["正文沒有", "與正文相反", "這個人不可能知道"]}, detail=T, fix=T, known_by=L(T))),
             missed=L(S(scene=T, kind={"type": "string", "enum": ["事實", "說法", "認知", "物件", "承諾", "異狀"]}, who=L(T), content=T, known_by=L(T), quote=T, entry=T))),
 }
 BIBLE_CONFIG = {"設定考據題數": 3, "每章加深上限_項": 6, "角色檔上限_字": 4000, "設定集上限_字": 6000, "設定集全文上限_字": 30000}
@@ -28,8 +28,8 @@ ASK = {
     "出題": "設定集要在寫作前先查資料。列出最多 {n} 題，依重要性排序，只問查到之後會改變設定的事：故事所在的真實地方有哪些去處、彼此怎麼走；時代、制度與行業的實際情形；取材的歷史、神話、信仰、科學或類型原本怎麼說。架空的部分改問現實中結構最像的那一個。每題寫成完全不提這部小說與人物也能查的獨立問題，帶上地區與年代，一題只問一件事。沒有值得查的就交空清單。",
     "建立": "建立設定集。先寫地理，再寫這部作品用得到的歷史、文化、物理、特殊設定、組織、用語，每個主要人物各一條，name 用「已定設定」裡的姓名；最後是開場時就存在、有人在意的物品，有人已經要去做的事（任務），以及打算埋的伏筆（secret 填 true）。undecided 寫這一條還沒決定、寫的人不可以自己定下來的部分，沒有就空。已定設定與已寫出的情節不可牴觸，只能補得更具體。影響全書的選擇列進 decisions，作者已經決定的不要列。",
     "維護": "這一章剛寫完或改過。對照設定集與正文，把正文新寫出來的事記進設定集。scene 填出處的場景編號，quote 逐字抄自那一場。facts 一筆只寫一件事，name 只能填設定集已有的條目；fact 只寫那一句原文看得出來的內容，日期、數量、原因這類正文沒寫出來的，不要從設定集或計畫抄過來。said_by：只有某個人這樣說、敘述沒有證實的，填他的名字，其餘留空。replaces：這件事讓設定集裡哪幾筆不再成立，填那幾筆的編號（F012 這種），沒有就空。closed：任務完成、失敗或放棄，伏筆已經揭曉時填 true，其餘 false。已經記過的不要重複。正文新增而之後可能用到的地方、組織、人物、規矩、有人在意的物品、有人要去做的事（任務）、讀者看得到但還沒有解釋的異狀（伏筆），用 new_entries，body 同樣只寫正文看得出來的。arcs 只填這一章真的走到的步驟，step 逐字抄弧線裡的那一步，actual 寫正文裡實際發生的樣子，和計畫不同就照正文。rest_steps 只在實際寫法讓後面的步驟不再合理時才填，列出還沒走到的步驟整段新內容。conflicts 只列正文違反設定集裡的規則、或正文前後說法不同的地方，entry 填相關條目的名稱。fix 選一種：設定當初寫得太細或沒料到，改了不影響力量的規則、作者要求過的事和別的場景，填改設定，body 寫這個條目改好後的整段基本內容；其餘填改正文，goal 寫正文要改成怎樣，body 留空。沒有就交空清單。",
-    "加深": "接下來要寫「即將開寫的場景卡」這一章。先把這幾場真的會用到、而設定集寫得太薄的地方補深，寫的人才有東西可用。more：替已有條目補內容，add 只寫新增的部分，寫具體而能用在場面裡的事（這地方平常誰在、有什麼規矩、出過什麼事；這個人以前遇過什麼、跟誰有過節、手上有什麼本事和毛病），不重複已有的。new_entries：這幾場會用到而還沒有的條目。settled：條目裡「還沒決定」的部分，如果這一章一定要用到，就定下來，decision 寫定案；故意留著不說的不要定。scene 填會用到它的場景編號，why 一句。不可和已寫出的事實、作者規則牴觸；不要替人物加上全書計畫裡沒有的重大祕密。全部加起來不超過 {n} 項，沒有需要就交空清單。",
-    "對帳": "下面是正文，以及聲稱從正文記下來的紀錄。做兩件事。一、逐筆核對：紀錄裡有正文找不到的具體細節、與正文相反、或寫成某人知道但他不可能知道的，列進 wrong，no 填那筆的編號，detail 寫哪裡不對，fix 寫改成正文支持的完整說法；整筆都站不住就把 fix 留空。合理的概括與換句話說算有依據，不要列。二、找漏記：正文裡之後寫錯會矛盾、或讀者會等下文的事，紀錄裡完全沒有的，列進 missed，quote 逐字抄 8 到 60 字，known_by 只列在場且看到或聽到的人；和設定集某個條目有關就在 entry 填它的名稱，沒有就空。衣著、餐點、一次性的動作不算漏。沒有就交空清單。",
+    "加深": "接下來要寫「即將開寫的場景卡」這一章。先把這幾場真的會用到、而設定集寫得太薄的地方補深，寫的人才有東西可用。more：替已有條目補內容，add 只寫新增的部分，寫具體而能用在場面裡的事（這地方平常誰在、有什麼規矩、出過什麼事；這個人以前遇過什麼、跟誰有過節、手上有什麼本事和毛病），不重複已有的。new_entries：這幾場會用到而還沒有的條目。settled：條目裡「還沒決定」的部分，如果這一章一定要用到，就定下來，decision 寫定案，left 寫定案之後仍然沒決定的部分（沒有就空）；故意留著不說的不要定。scene 填會用到它的場景編號，why 一句。不可和已寫出的事實、作者規則牴觸；不要替人物加上全書計畫裡沒有的重大祕密。全部加起來不超過 {n} 項，沒有需要就交空清單。",
+    "對帳": "下面是正文，以及聲稱從正文記下來的紀錄。做兩件事。一、逐筆核對：紀錄裡有正文找不到的具體細節、與正文相反、或寫成某人知道但他不可能知道的，列進 wrong，no 填那筆的編號，detail 寫哪裡不對，fix 寫改成正文支持的完整說法；整筆都站不住就把 fix 留空；帳本的紀錄若是「知道的人」寫錯，fix 照抄原內容，known_by 填改正後的名單，其他情形 known_by 留空。合理的概括與換句話說算有依據，不要列。二、找漏記：正文裡之後寫錯會矛盾、或讀者會等下文的事，紀錄裡完全沒有的，列進 missed，quote 逐字抄 8 到 60 字，known_by 只列在場且看到或聽到的人；和設定集某個條目有關就在 entry 填它的名稱，沒有就空。衣著、餐點、一次性的動作不算漏。沒有就交空清單。",
 }
 
 
@@ -44,7 +44,7 @@ class Bible:
         """一筆由正文得來的內容是否仍然成立：那一場還在，而且版本沒變或原句還在。"""
         if r["據"] == "計畫": return True
         sc = st["場"].get(r["據"])
-        return bool(sc and sc["版"] and r["據"] in st["順序"] and (sc["版"] == r["版"] or self.norm(r["原句"]) in self.norm(self.text(pid, st, r["據"]))))
+        return bool(sc and sc["版"] and sc["狀態"] != "待寫" and r["據"] in st["順序"] and (sc["版"] == r["版"] or self.norm(r["原句"]) in self.norm(self.text(pid, st, r["據"]))))
 
     def entries(self, pid, st, sid=None, own=False):
         """sid 之前（own 時含這一場）已經成立的條目，每條附上當時還有效的事實；沒給 sid 就是目前為止全部。"""
@@ -73,7 +73,7 @@ class Bible:
     def bible(self, pid, st, sid=None, own=False, full=False, ids=False):
         """full：規劃與維護用的全文，含讀者還不知道的事。否則只挑這一場用得到的，其餘列名稱。"""
         if not self.p(self.bp(pid)).exists(): return ("設定集", "")
-        es = self.entries(pid, st, sid, own); es = es if full else [e for e in es if not e["secret"]]
+        es = self.entries(pid, st, sid, own); hid = [f"  ・[{r['據']}] {r['內容'].strip()}" for e in es if e["secret"] and not full for r in e["facts"]]; es = es if full else [e for e in es if not e["secret"]]
         if full or sid is None: rank = {e["name"]: (0 if e["always"] else 1) for e in es}; cap = self.cfg["設定集全文上限_字"]
         else:
             c = self.card(pid, sid); hay = self.card_text(pid, sid) + self.prev_text(pid, st, sid)[1][-3000:]; cap = self.cfg["設定集上限_字"]
@@ -84,7 +84,7 @@ class Bible:
         pick = [e for e in es if e["name"] in rank]; size = lambda: sum(len(self.entry_text(e, True, ids)) for e in pick)
         while size() > cap and any(rank[e["name"]] for e in pick): pick.remove(max(reversed(pick), key=lambda e: rank[e["name"]]))
         rest = [f"{e['name']}（{e['kind']}）" for e in es if e not in pick]
-        return ("設定集", "\n".join(self.entry_text(e, True, ids) for e in pick) + ("\n其他條目（這裡只列名稱）：" + "、".join(rest) if rest else ""))
+        return ("設定集", "\n".join(self.entry_text(e, True, ids) for e in pick) + ("\n其他正文已經寫出來、讀者看過的事：\n" + "\n".join(hid) if hid else "") + ("\n其他條目（這裡只列名稱）：" + "、".join(rest) if rest else ""))
 
     def arcs(self, pid, st):
         out = []
@@ -191,12 +191,13 @@ class Bible:
     # ---------- 對帳：正文 ↔ 帳本、設定集、弧線、角色檔，兩個方向都查 ----------
     def audit_due(self, pid, st):
         """設定維護做完的章，都要對過一次帳。"""
-        kept = self.y(self.bp(pid)).get("維護", {})
-        return next((ch for ch in st["章"] if ch in kept and ch not in st.get("對帳", {}) and any(st["場"][s]["章"] == ch for s in st["順序"])), None)
+        kept = self.y(self.bp(pid)).get("維護", {}); now = lambda ch: {s: st["場"][s]["版"] for s in st["順序"] if st["場"][s]["章"] == ch}      # 正文又改過的章，等重新維護後再對，不在每次小改後都對一次
+        return next((ch for ch in st["章"] if ch in kept and ch not in st.get("對帳", {}) and now(ch) and kept[ch] == now(ch)), None)
 
     def do_audit(self, pid, ch):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); ids = [s for s in st["順序"] if st["場"][s]["章"] == ch]; b = self.y(self.bp(pid)); plan = self.y(P + "規劃/全書.yaml"); led = {s: self.y(P + f"帳本/{s}.yaml") for s in ids}; mind = {s: self.y(P + f"角色/{s}.yaml") for s in ids}
         rows = {}      # 編號 → (說明, 改內容的函式, 刪掉的函式)
+        who = {f"{s}-帳{i}": e for s in ids for i, e in enumerate(led[s].get("entries", []), 1)}
         def put(k, text, box, item, field): rows[k] = (text, lambda t: item.update({field: t}), lambda: box.remove(item))
         for s in ids:
             for i, e in enumerate(led[s].get("entries", []), 1): put(f"{s}-帳{i}", f"（{e['kind']}）{e['content']}　知道的人：{'、'.join(e['known_by'])}", led[s]["entries"], e, "content")
@@ -210,7 +211,7 @@ class Bible:
         for x in v["wrong"]:
             k = x["no"].strip()
             if k not in rows or k in seen: continue
-            seen.add(k); t, set_, del_ = rows[k]; fixed.append({**x, "原": t}); set_(x["fix"].strip()) if x["fix"].strip() else del_()
+            seen.add(k); t, set_, del_ = rows[k]; fixed.append({**x, "原": t}); (set_(x["fix"].strip()), who[k].update(known_by=x["known_by"]) if x["known_by"] and k in who else None) if x["fix"].strip() else del_()
         ok, bad = [], []; top = max([int(r["號"][1:]) for e in b["條目"] for r in e["現況"] if r.get("號")] or [0]); by = {e["name"]: e for e in b["條目"]}
         for x in v["missed"]:
             t = self.norm(self.text(pid, st, x["scene"])) if x["scene"] in ids else ""; q = self.norm(x["quote"])
@@ -232,7 +233,7 @@ class Bible:
         for x in v["new_entries"]:
             if x["name"] not in by: by[x["name"]] = e = {**{k: x[k] for k in ENTRY}, "起": {"據": "計畫"}, "現況": [], "因": f"{ch}：{x['why']}"}; b["條目"].append(e)
         for x in v["settled"]:
-            if x["name"] in by: by[x["name"]].setdefault("加深", []).append({"章": ch, "場": todo[0], "內容": x["decision"], "因": x["why"]}); by[x["name"]]["undecided"] = ""
+            if x["name"] in by: by[x["name"]].setdefault("加深", []).append({"章": ch, "場": todo[0], "內容": x["decision"], "因": x["why"]}); by[x["name"]]["undecided"] = x["left"].strip()
         st.setdefault("已加深章", []).append(ch); self.wy(P + "進度.yaml", st); self.wy(P + f"審核/設定加深-{ch}.yaml", v); self.save_bible(pid, st, b)
 
     def edit_bible(self, pid, st, ups, arcs):

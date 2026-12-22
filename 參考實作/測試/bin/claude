@@ -6,8 +6,8 @@ sc = json.loads(a[a.index("--json-schema") + 1]) if "--json-schema" in a else No
 if os.environ.get("FAKE_LOG"): open(os.environ["FAKE_LOG"], "a").write(sysp[:20].replace("\n", " ") + "\n")
 time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
 hook = os.environ.get("FAKE_EDIT")            # 模擬「執行期間作者改了規則」
-if hook and "你這次只寫一場" in sysp and not pathlib.Path(hook + ".done").exists():
-    open(hook, "a").write("- 不要出現貓（執行期間新增）\n"); open(hook + ".done", "w").write("1")
+if hook and os.environ.get("FAKE_EDIT_AT", "你這次只寫一場") in sysp + user and not pathlib.Path(hook + ".done").exists():
+    open(hook, "a").write(os.environ.get("FAKE_EDIT_TEXT", "- 不要出現貓（執行期間新增）\n")); open(hook + ".done", "w").write("1")
 h = hashlib.sha256(user.encode()).hexdigest()[:6]
 quote = lambda: (re.findall(r"第[0-9a-f]{6}場的正文第一句話", user) or ["找不到的句子"])[-1]
 said = user.split("【作者訊息")[-1] if "【作者訊息" in user else ""
@@ -23,8 +23,9 @@ def gen(s, k=""):
         if k == "better": return os.environ.get("FAKE_BETTER", e[-1])
         if k == "verdict" and "這一場用不到" in e: return os.environ.get("FAKE_RULE", e[0])
         if k == "verdict": return os.environ.get("FAKE_VERDICT", e[0])
-        if k == "type" and "改正文" in e and re.search("時空|刪掉|地圖|章名|新的一章", user.split("【作者訊息")[-1]): return "改規劃或設定"
+        if k == "type" and "改正文" in e and re.search("時空|刪掉|地圖|章名|新的一章|篇名|記得|主角改成", user.split("【作者訊息")[-1]): return "改規劃或設定"
         if k == "type" and "改正文" in e: return "改正文" if "S001" in user.split("【作者訊息")[-1] else "常設規則" if "以後" in user.split("【作者訊息")[-1] else "討論"
+        if k == "field" and "title" in e and "書名" in user.split("【作者要求")[-1]: return "title"
         if k == "control": return "全部暫停" if "先不要動" in said else e[0]
         if k == "changes" and "少一點" in e: return "少一點"
         if k == "problem": return e[1]
@@ -38,8 +39,9 @@ def gen(s, k=""):
         if k == "trials": return [gen(s["items"], k)] if "試寫" in said else []
         if k == "density": return [gen(s["items"], k)] if "太擠" in said else []
         if k == "scenes" and "太擠" in said: return []
+        if k == "decided": return [{"no": "D01", "claim": "改成夏天"}] if "D01 改成夏天" in said else []
         if k in ("adopt", "likes", "like", "need_text", "replaces", "settled"): return []
-        if k == "wrong": return [{"no": "S001-帳1", "problem": "正文沒有", "detail": "多寫了", "fix": "對帳後的說法"}] if os.environ.get("FAKE_AUDIT") and "S001-帳1" in user else []
+        if k == "wrong": return [{"no": "S001-帳1", "problem": "正文沒有", "detail": "多寫了", "fix": "對帳後的說法", "known_by": ["丙丁"]}] if os.environ.get("FAKE_AUDIT") and "S001-帳1" in user else []
         if k == "missed" and not os.environ.get("FAKE_AUDIT"): return []
         if k == "entries" and os.environ.get("FAKE_LOSE"): return [{**gen(s["items"], k), "quote": f"正文裡沒有的句子{i}"} for i in range(4)] + [gen(s["items"], k)]
         if k == "answers": return ["I0001"] if "選第二種" in user.split("【作者訊息")[-1] else []
@@ -48,6 +50,8 @@ def gen(s, k=""):
         if k in ("setting_updates", "new_characters") and "時空" in user.split("【作者要求")[-1]: return [gen(s["items"], k)]
         if k == "decisions" and os.environ.get("FAKE_DEC"): return [gen(s["items"], k) for _ in range(3)]
         want = user.split("【作者要求")[-1] if "【作者要求】" in user else ""
+        if k == "part_titles" and "篇名" in want: return [{"id": "A01", "title": "第一篇　新篇名"}]
+        if k in ("part_titles", "origin_updates") and not ("記得" in want and k == "origin_updates"): return []
         if k == "new_chapters" and "新的一章" in want: return [{"id": "新章1", "after": "C01", "title": "搬完之後", "happens": "收拾"}]
         if k == "new_scenes" and "新的一章" in want: r = [{**{x: "假的" + x for x in s["items"]["properties"]}, "after": "S002", "chapter": "新章1", "title": "新章第一場", "present": ["甲乙"], "depends_on": [], "length": "2000"}]; return r + ([{**r[0], "title": "新章第二場"}] if "兩場" in want else [])
         if k == "move_scenes" and "新的一章" in want: return [{"scene": "S002", "after": "", "chapter": "新章1"}]

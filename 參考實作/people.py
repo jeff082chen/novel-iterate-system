@@ -26,11 +26,26 @@ class People:
     def no_minds(self, pid): return self.p(self.bp(pid)).exists() and not self.p(self.mp(pid, "起點")).exists()
 
     def do_origin(self, pid, st, base, cur):
-        v, _ = self.call("角色記錄員", base + [("已定設定", cur), ("這次要交的", MIND_ASK["起點"])], PEOPLE_SCHEMA["角色起點"], "角色起點"); out = []
-        for i, c in enumerate(v["people"], 1):
+        v, _ = self.call("角色記錄員", base + [("已定設定", cur), ("這次要交的", MIND_ASK["起點"])], PEOPLE_SCHEMA["角色起點"], "角色起點")
+        self.wy(self.mp(pid, "起點"), {"items": self.origin_rows(v["people"])}); self.mind_page(pid, st)
+
+    @staticmethod
+    def origin_rows(people, top=0):
+        out = []
+        for i, c in enumerate(people, top + 1):
             out.append({"who": c["who"], "did": "", "memories": [{"what": m} for m in c["memories"]], "mood": None, "beliefs": [{"號": f"起點-{i}{j}", "content": b["content"], "status": "本來就這樣想", "source": "本來就知道", "told_by": "", "truth": b["truth"], "取代": []} for j, b in enumerate(c["beliefs"], 1)],
                         "toward": c["toward"], "unsaid": [{"what": u} for u in c["unsaid"]]})
-        self.wy(self.mp(pid, "起點"), {"items": out}); self.mind_page(pid, st)
+        return out
+
+    def edit_origin(self, pid, st, ups):
+        """作者改了某個人開場前就在心裡的事，或加了新人物：那個人整份換掉，其他人不動。編號往後接，免得撞號。"""
+        f = self.mp(pid, "起點"); old = self.y(f).get("items", []); names = {c["name"] for c in self.y(f"作品/{pid}/設定.yaml").get("characters", [])}; ups = [u for u in ups if u["who"] in names]
+        if not ups or not self.p(f).exists(): return []
+        import re
+        top = max([int(n) // 10 if n > "9" else int(n) for m in old for b in m["beliefs"] for n in re.findall(r"起點-(\d+)", b["號"])] or [0]); was = {m["who"]: m for m in old}; new = self.origin_rows(ups, max(top, len(old)))
+        self.wy(f, {"items": [m for m in old if m["who"] not in {u["who"] for u in ups}] + new}); self.mind_page(pid, st)
+        say = lambda m: "；".join([x["what"] for x in m["memories"]] + [b["content"] for b in m["beliefs"]] + [f"看{t['whom']}：{t['view']}" for t in m["toward"]]) if m else ""
+        return [{"對象": f"開場前的 {n['who']}", "原": say(was.get(n["who"])), "新": say(n)} for n in new]
 
     def mind_due(self, pid, st):
         """寫完、帳本也對得上的場，都要有同一版的角色紀錄。"""
