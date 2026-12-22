@@ -1,6 +1,7 @@
 """作者介面：聽懂作者的話、直接執行能由程式做的事（停止、還原、撤回、採用試寫），以及給作者看的頁面。"""
-import collections, difflib, re, subprocess
+import collections, difflib, re, subprocess, tempfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from density import STEP
 
 S = lambda **p: {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}
@@ -187,6 +188,7 @@ class Author:
         for a in v["answers"]:
             if a != iid and self.p(f"系統/指令/{a}.yaml").exists() and (o := self.y(f"系統/指令/{a}.yaml"))["狀態"] == "待作者" and o.get("專案") == pid: o["狀態"] = "已完成"; self.reply(a, o, f"由 {iid} 接手。")
         if (z := self.side.pop("改名", None)): ins["改名"] = [list(x) for x in z]
+        if (z := self.side.pop("排列", None)): ins["排列"] = z
         for a, b in self.side.pop(iid, []): ins["新場"] = ins.get("新場", []) + a; ins["移除場"] = ins.get("移除場", []) + b
         rule = any(i["type"] == "常設規則" for i in v["items"])
         if hit or rule or any(i["type"] == "改規劃或設定" for i in v["items"]): self.revive(st)      # 標準變了，收斂過的地方值得再看
@@ -231,6 +233,17 @@ class Author:
             if s in st["順序"] and len(st["順序"]) > 1: self.drop_scene(pid, st, s); notes.append(f"移除那次新增的場景 {s}")
         for s, i in o.get("移除場", []):
             if s in st.get("已移除", {}): st["場"][s] = st["已移除"].pop(s); st["順序"].insert(min(i, len(st["順序"])), s); notes.append(f"放回那次移除的場景 {s}")
+        if (z := o.get("排列")):
+            for kind, x, a, b in z["名字"]:
+                if x in st[kind] and st[kind][x]["名"] == b: st[kind][x]["名"] = a; notes.append(f"名稱改回〈{a}〉")
+            for s, a, b in z["換章"]:
+                if s in st["場"] and a in st["章"] and st["場"][s]["章"] == b: st["場"][s].update(章=a, 篇=st["章"][a]["篇"])
+            if z["原順序"]:      # 照原來的先後排回去；之後才新增的場跟在原本前一場後面
+                now = st["順序"]; old = [s for s in z["原順序"] if s in now]; prev = {s: now[i - 1] if i else None for i, s in enumerate(now)}
+                for s in now:
+                    if s not in old: old.insert(old.index(prev[s]) + 1 if prev[s] in old else 0, s)
+                st["順序"][:] = old; notes.append("場景順序改回來")
+        for x in [x for x, c in st["章"].items() if "接在" in c and not any(y["章"] == x for y in st["場"].values())]: st["章"].pop(x)
         for s in list(st["場"]):
             sc = st["場"][s]; base = sc.get("指令前版本", {}).pop(k, None); sc["目標"] = [g for g in sc.get("目標", []) if k not in g]
             if not base: continue
@@ -251,8 +264,14 @@ class Author:
         d = self.p("系統/執行"); fs = [d / f"還原-{x}" for x in "abc"]
         for f, t in zip(fs, (cur, after, before)): f.write_text(t if t.endswith("\n") else t + "\n")
         r = subprocess.run(["git", "merge-file", "-p", *map(str, fs)], capture_output=True, text=True); [f.unlink() for f in fs]
-        if r.returncode: return None
-        return r.stdout
+        if not r.returncode: return r.stdout
+        x, y, c = after.splitlines(), before.splitlines(), cur.splitlines()      # 合併工具把「緊接在後面又加了一行」也當衝突。那次只是加了幾行、那幾行現在原封不動，就直接抽掉
+        for k, a, b, _, _ in reversed(difflib.SequenceMatcher(None, x, y, False).get_opcodes()):
+            if k == "equal": continue
+            at = [i for i in range(len(c)) if c[i:i + b - a] == x[a:b]]
+            if k != "delete" or len(at) != 1: return None
+            del c[at[0]:at[0] + b - a]
+        return "\n".join(c) + "\n"
 
     @staticmethod
     def delta(old, new):
@@ -354,6 +373,13 @@ class Author:
                 o.append((s, v, i, ch, j))
         return o
 
+    @staticmethod
+    def graft(cur, base, mine):
+        """三方合併：以作者看到的那一版為底，把他的改動套到現行版；同一處兩邊都改過，用作者的。"""
+        with tempfile.TemporaryDirectory() as d:
+            for n, t in (("cur", cur), ("base", base), ("mine", mine)): (Path(d) / n).write_text(t + "\n")
+            return subprocess.run(["git", "merge-file", "-p", "-q", "--theirs", "cur", "base", "mine"], cwd=d, capture_output=True, text=True).stdout.strip()
+
     def edited_novel(self, path, old, new):
         """作者直接在最新正文裡改字：逐場找出改了哪裡，寫回那一場的版本檔，之後照「作者親改」處理。回傳要提醒作者的話。"""
         pid = next((q.name for q in self.p("作品").glob("P*") if self.y(f"作品/{q.name}/作品.yaml").get("可讀檔") == path), None); cut = lambda t: re.split(r"(?m)^(?:#.*|＊)[ \t]*$", t)
@@ -363,8 +389,9 @@ class Author:
             return f"你改了 `{path}`，但場與場的分隔（＊ 或標題）和原來對不起來，看不出改的是哪一場，所以沒有採用。你的版本存在 `{r.relative_to(self.root)}/`；要改哪裡可以在收件匣說，或保留分隔再改一次"
         st = self.y(f"作品/{pid}/進度.yaml")
         for (s, *_), x, y in zip(g, a, b):
-            if x == y: continue
+            if x == y or any(self.rd(f"作品/{pid}/正文/{s}/v{v}.md").strip() == y for v in range(st["場"][s]["末版"], 0, -1)): continue      # 他開著檔案時系統更新過別場：那一場他沒動
             v = next((v for v in range(st["場"][s]["末版"], 0, -1) if self.rd(f"作品/{pid}/正文/{s}/v{v}.md").strip() == x), st["場"][s]["版"])      # 他看到的是哪一版，就算改在哪一版
+            if v != (n := st["場"][s]["版"]): y, v = self.graft(self.text(pid, st, s).strip(), x, y), n      # 那一場正在改稿：把他的改動接到最新那一版上
             self.wr(f"作品/{pid}/正文/{s}/v{v}.md", y + "\n")
         return "書名、篇名、章名要改，請在收件匣說一聲；直接改 `小說/` 裡的標題不會生效" if head(old) != head(new) else ""
 

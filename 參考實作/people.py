@@ -26,7 +26,7 @@ class People:
     def no_minds(self, pid): return self.p(self.bp(pid)).exists() and not self.p(self.mp(pid, "起點")).exists()
 
     def do_origin(self, pid, st, base, cur):
-        v, _ = self.call("角色記錄員", base + [("已定設定", cur), ("這次要交的", MIND_ASK["起點"])], PEOPLE_SCHEMA["角色起點"], "角色起點")
+        v, _ = self.call("角色記錄員", base[:-1] + [self.bible(pid, st), ("已定設定", cur), ("這次要交的", MIND_ASK["起點"])], PEOPLE_SCHEMA["角色起點"], "角色起點")
         self.wy(self.mp(pid, "起點"), {"items": self.origin_rows(v["people"])}); self.mind_page(pid, st)
 
     @staticmethod
@@ -95,7 +95,7 @@ class People:
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); text = self.text(pid, st, sid); names = [c["name"] for c in self.y(P + "設定.yaml")["characters"]]; old = self.y(self.mp(pid, sid)); t = self.norm(text)
         rows = lambda v: [r for m in v["items"] for r in self.mind_quotes(m)]
         v, _ = self.quoted("角色記錄員", [("主要人物名單", "、".join(names)), ("這一場之前，各人的角色檔", self.minds(pid, st, sid, ids=True, cap=12000)[1]), ("這一場的視角", self.card(pid, sid).get("pov", "")), ("正文", text), ("這次要交的", MIND_ASK["記錄"])], PEOPLE_SCHEMA["角色記錄"], sid, rows, lambda r: self.norm(r["quote"]) in t and len(self.norm(r["quote"])) >= 3)
-        have = {self.norm(b["quote"]): b["號"] for m in old.get("items", []) for b in m["beliefs"] if b.get("quote")}; top = max([int(n.split("-")[1]) for n in have.values()] or [0]); out, drop = [], []
+        have = {self.norm(b["quote"]): b["號"] for m in old.get("items", []) for b in m["beliefs"] if b.get("quote")}; top = max([int(n.split("-")[1]) for n in have.values()] + [old.get("末號", 0)]); out, drop = [], []
         good = lambda r: len(self.norm(r["quote"])) >= 3 and self.norm(r["quote"]) in t
         for m in v["items"]:
             w = next((n for n in names if m["who"] in n or n in m["who"]), None)
@@ -107,7 +107,7 @@ class People:
                 if not n or any(b2.get("號") == n for m2 in out + [m] for b2 in m2["beliefs"]): top += 1; n = f"{sid}-{top}"
                 b["號"] = n; b["取代"] = [x for y in b.pop("replaces") for x in re.findall(r"(?:起點|S\d{3,})-\d+", y) if x != n]
             out.append(m)
-        self.wy(self.mp(pid, sid), {"依據版本": st["場"][sid]["版"], "items": out, "剔除": drop}); self.mind_page(pid, st)
+        self.wy(self.mp(pid, sid), {"依據版本": st["場"][sid]["版"], "末號": top, "items": out, "剔除": drop}); self.mind_page(pid, st)
 
     @staticmethod
     def mind_quotes(m): return [r for k in ("memories", "beliefs", "toward", "unsaid") for r in m[k]] + ([m["mood"]] if m.get("mood") else [])

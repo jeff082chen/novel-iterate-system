@@ -443,6 +443,35 @@ class T(unittest.TestCase):
     def test_135_重新下載的工作區照樣能用(s):
         s.tick(12); a = s.w; b = Path(s.t.name) / "clone"; subprocess.run(["git", "clone", "-q", str(a), str(b)], check=True); s.w = b; s.assertFalse((b / "系統/執行").exists())
         s.run_("say", "讀到 S001"); s.tick(3); s.assertTrue(s.st()["場"]); s.run_("doctor"); s.run_("status"); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.w = a
+    def test_136_祕密設定不給角色起點(s):
+        s.done(); w = s.ws(); st = s.st(); b = s.bib(); b["條目"][0].update(secret=True, body="只有規劃師知道的祕密"); w.wy("作品/P01/設定集.yaml", b); got = []
+        w.call = lambda r, parts, *x, **k: (got.append(parts), ({"people": []}, 1))[1]; w.do_origin("P01", st, [("作者規則", ""), w.bible("P01", st, full=True)], "")
+        s.assertIn("祕密", w.bible("P01", st, full=True)[1]); s.assertNotIn("只有規劃師知道的祕密", str(got))
+    def test_137_中斷留下的最新正文_不會當成作者改的_作者新檔有備份(s):
+        s.done(); w = s.ws(); f = next((s.w / "小說").glob("*.md")); old = f.read_text(); v = s.st()["場"]["S001"]["版"]
+        w.wr(f"小說/{f.name}", old.replace("後面還有別的內容。", "系統寫一半。", 1)); (s.w / "系統/執行/進行中.txt").write_text("測試"); (s.w / "作者/構想-P09.md").write_text("我的新構想"); (s.w / "作者/隨手記.md").write_text("筆記")
+        s.tick(0); s.assertEqual(f.read_text(), old); s.assertEqual(s.st()["場"]["S001"]["版"], v); s.assertEqual((s.w / "作者/構想-P09.md").read_text(), "我的新構想"); s.assertTrue(list((s.w / "系統/救援").glob("*/新檔/作者/隨手記.md")))
+    def test_138_改最新正文_馬上看得到_正在改稿也接得上_沒動的場不變(s):
+        s.done(); w = s.ws(); st = s.st(); a, b = st["順序"][:2]; f = next((s.w / "小說").glob("*.md")); page = f.read_text(); t = lambda x, v: s.w / f"作品/P01/正文/{x}/v{v}.md"; vb = st["場"][b]["末版"]; va = st["場"][a]["版"]
+        old = t(a, va).read_text().rstrip(); base = old + "\n\n中間一段。\n\n第三段。\n"; g = w.graft(base.replace("第三段", "系統改的第三段"), base, base.replace("中間一段", "作者改的一段")); s.assertIn("系統改的第三段", g); s.assertIn("作者改的一段", g)
+        st["場"][b].update(版=vb + 1, 末版=vb + 1, 可讀版=vb + 1); t(b, vb + 1).write_text("系統剛更新的第二場。\n"); w.wy("作品/P01/進度.yaml", st); page2 = w.novel("P01"); w.commit("測試")      # 作者開著舊頁面時，第二場更新了
+        f.write_text(page.replace("後面還有別的內容。", "作者改的一句。", 1)); s.tick(0); n = s.st()["場"]; s.assertEqual(n[b]["版"], vb + 1); s.assertGreater(n[a]["版"], va); s.tick(1); s.assertIn("作者改的一句。", f.read_text()); s.assertIn("系統剛更新的第二場。", f.read_text())
+    def test_139_規劃階段停下時說繼續_照推薦往下走_不算確認(s):
+        s.run_("say", "參與：大事先問"); s.tick(9, FAKE_DEC="1"); s.assertEqual(s.st()["規劃待辦"][0], "定位"); s.run_("say", "繼續"); s.tick(30, FAKE_DEC="1"); s.assertNotIn("定位", s.st()["規劃待辦"]); a = s.st()["規劃待辦"]
+        for d in (st := s.st())["決策"]: d["high_cost"] = True
+        (s.w / "作品/P01/進度.yaml").write_text(yaml.safe_dump(st, allow_unicode=True)); m = yaml.safe_load((s.w / "作品/P01/作品.yaml").read_text()); w = s.ws(); st["規劃待辦"] = ["試筆"]; s.assertTrue(w.gate("P01", st, None)); w.wy("作品/P01/進度.yaml", st); s.run_("say", "繼續"); s.tick(1); s.assertIsNone(s.ws().gate("P01", st, None)); s.assertTrue(all(d["狀態"] == "系統暫定" for d in s.st()["決策"]))
+    def test_140_已經改掉的句子_不再掛在待決(s):
+        s.done(); w = s.ws(); st = s.st(); st["場"]["S001"].update(狀態="待複核", 殘留=["（設定）「正文裡早就沒有的句子」：不對｜依據：帳本", "你改了 S001 的舊版"]); w.wy("作品/P01/進度.yaml", st); w.do_recheck("P01", "S001"); s.assertEqual(s.st()["場"]["S001"]["殘留"], ["你改了 S001 的舊版"])
+    def test_141_撤回規則_後面緊接著又加了一條也撤得掉(s):
+        s.done(); w = s.ws(); a = "# 規則\n- 一\n"; b = a + "- 二\n"; s.assertEqual(w.unmerge(b + "- 三\n", b, a), a + "- 三\n"); s.assertIsNone(w.unmerge(a + "- 二改過\n- 三\n", b, a))
+        s.run_("say", "以後所有作品都不要寫下雨"); s.tick(1); n = max(x.stem for x in (s.w / "系統/指令").glob("I*.yaml")); s.run_("say", "以後所有作品都不要寫颳風"); s.tick(1); s.run_("say", f"撤回 {n}"); s.tick(1)
+        r = (s.w / "作者/規則/全域.md").read_text(); s.assertNotIn("不要寫下雨", r); s.assertIn("不要寫颳風", r)
+    def test_142_釋放中斷呼叫佔住的預留(s):
+        s.tick(2); w = s.ws(); w.money(ev="預留", id="斷掉的", usd=1.5); s.assertAlmostEqual(w.ledger()[1], 1.5); s.assertIn("1.50", s.run_("doctor").stdout); s.run_("free"); s.assertEqual(w.ledger()[1], 0); s.assertEqual(s.run_("report").returncode, 0)
+    def test_143_撤回搬場與改章名_順序和名字都回來(s):
+        s.done(); a = s.st(); s.run_("say", "後半移到新的一章"); s.tick(1); n = max(x.stem for x in (s.w / "系統/指令").glob("I*.yaml")); s.assertNotEqual(len(s.st()["章"]), len(a["章"])); s.run_("say", f"撤回 {n}"); s.tick(1); b = s.st()
+        s.assertEqual((b["順序"], list(b["章"]), {x: y["章"] for x, y in b["場"].items()}), (a["順序"], list(a["章"]), {x: y["章"] for x, y in a["場"].items()})); w = s.ws(); s.assertTrue(all(w.card("P01", x)["chapter"] == b["場"][x]["章"] for x in b["順序"]))
+        s.run_("say", "把第一章的章名改掉"); s.tick(1); n = max(x.stem for x in (s.w / "系統/指令").glob("I*.yaml")); c = s.st()["章"]; s.assertIn("新的章名", [x["名"] for x in c.values()]); s.run_("say", f"撤回 {n}"); s.tick(1); s.assertEqual([x["名"] for x in s.st()["章"].values()], [x["名"] for x in a["章"].values()])
     def test_125_改書名篇名和開場前的記憶(s):
         s.done(); s.run_("say", "書名和時空換一下，篇名也改，他記得的事也不對"); s.tick(1); st = s.st(); s.assertEqual(st["篇"]["A01"]["名"], "新篇名"); se = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(se["title"], "假的value欄位")
         o = yaml.safe_load((s.w / "作品/P01/角色/起點.yaml").read_text())["items"]; ks = [b["號"] for m in o for b in m["beliefs"]]; s.assertEqual(len(ks), len(set(ks))); s.assertTrue((s.w / "小說/假的value欄位.md").exists()); s.assertIn("新篇名", (s.w / "小說/假的value欄位.md").read_text())
