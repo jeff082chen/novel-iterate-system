@@ -22,7 +22,7 @@ DEEP_SCHEMA = {
 LENS = {"重讀": ("重讀編輯", "全書", "結構"), "評論": ("評論者", "篇", "觀感"), "考據": ("考據師", "場", "材料"),
         "對標": ("對標讀者", "章", "觀感"), "風格": ("風格校閱", "全書", "結構")}
 DEEP_CONFIG = {"連續空手幾次就收斂": 2, "同一單位最多巡幾次": 12, "累積幾項採用就出新版": 6, "幾次採用後檢查漂移": 4, "全書重讀間隔_採用數": 3, "重讀視窗_字": 120000,
-               "對標作品數": 3, "對標長度_字": 2500, "深化每日上限_USD": 0}
+               "每場每輪考據題數": 2, "研究員單次上限_USD": 0.6, "對標作品數": 3, "對標長度_字": 2500, "深化每日上限_USD": 0}
 
 
 class Deep:
@@ -61,7 +61,7 @@ class Deep:
         return (sum(i["狀態"] == "採用" for i in x) + 1) / (len(x) + 2)
 
     def next_deep(self, pid, st, first=False):
-        if self.y("系統/狀態.yaml").get("深化", True) is False and not first: return None
+        if self.y("系統/狀態.yaml").get("深化", True) is False: return None          # 作者說暫停就全部停，包括送審前的第一輪
         cap = self.cfg["深化每日上限_USD"]
         if cap and not first and self.spent_today() >= cap: return None
         many = self.cfg["平行數"]
@@ -138,7 +138,7 @@ class Deep:
         with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, units))
         for u, v in zip(units, res):
             r = st["巡迴"][f"考據:{u}"]; self.wy(P + f"審核/巡迴/考據-{u}-{r['次']+1}.yaml", v); t = self.norm(self.text(pid, st, u)); q = lambda x: len(self.norm(x)) >= 3 and self.norm(x) in t
-            for i in v["items"]:
+            for i in v["items"][:self.cfg["每場每輪考據題數"]]:
                 if (i["state"] != "該寫卻沒寫" and not q(i["quote"])) or any(i["question"] == x["問題"] for x in st.get("待查", [])): continue
                 st.setdefault("待查", []).append({"場": u, "問題": i["question"], "深化": True, "面向": i["aspect"], "目標": i["goal"], "因": i["why"]})
             r.update(次=r["次"] + 1, 空手=r["空手"] + 1, 場數=1, 當時採用=st["場"][u].get("採用累計", 0))
@@ -149,12 +149,20 @@ class Deep:
         if st["場"][sid]["版"]: d.append({"編號": f"X{len(d)+1:03d}", "鏡頭": lens, "類": kind, "場": sid, "目標": goal, "材料": list(cards), "組": grp, "狀態": "待做"})
         else: st.setdefault("寫前提醒", {}).setdefault(sid, []).append(goal)      # 還沒寫的場景：直接加進場景卡
 
+    def note_sources(self, q, v):
+        """把打開過、有支持結論的網域記進來源簿，下次同面向的問題先從這裡找。作者可以直接增刪。"""
+        f = "共用/考據/來源簿.md"; t = self.rd(f) or "# 來源簿\n\n依面向記錄曾經查到答案的來源。可以手動增刪。\n"
+        for x in v["sources"][:3]:
+            h = urlparse(x["url"]).hostname or ""
+            if h and h not in t: t += f"- {q['面向']}｜{h}｜{x['title'][:40]}｜{x['url']}\n"
+        self.wr(f, t)
+
     def do_deepresearch(self, pid):
         """所有待查問題平行查；同一場的結果合成一次深化，避免一場戲被改五次。"""
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); qs = [x for x in st["待查"] if x.get("深化") and "結果" not in x][:self.cfg["平行數"] * 3]
-        run = lambda q: self.call("研究員", [("問題", q["問題"])], self.SCHEMA["考據"], f"考據{q['場']}", tools="WebSearch,WebFetch")
+        run = lambda q: self.call("研究員", [("來源簿", self.rd("共用/考據/來源簿.md")), ("問題", q["問題"])], self.SCHEMA["考據"], f"考據{q['場']}", tools="WebSearch,WebFetch")
         with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, qs))
-        for q, (v, key) in zip(qs, res): self.wy(f"共用/考據/{key}.yaml", {"問題": q["問題"], "面向": q["面向"], "查閱日": self.today(), **v}); q.update(結果=v["verdict"] if v["sources"] else "查無", 卡=key)
+        for q, (v, key) in zip(qs, res): self.wy(f"共用/考據/{key}.yaml", {"問題": q["問題"], "面向": q["面向"], "查閱日": self.today(), **v}); self.note_sources(q, v); q.update(結果=v["verdict"] if v["sources"] else "查無", 卡=key)
         for sid in dict.fromkeys(q["場"] for q in qs):
             ok = [x for x in st["待查"] if x["場"] == sid and x.get("深化") and x.get("結果") not in (None, "查無") and not x.get("已排")]
             if any(x["場"] == sid and x.get("深化") and "結果" not in x for x in st["待查"]) or not ok: continue

@@ -32,7 +32,7 @@ dump = lambda o: yaml.dump(o, Dumper=_D, allow_unicode=True, sort_keys=False, wi
 DEFAULT_CONFIG = {
     "月上限_USD": 30.0, "輸入單價_每百萬": 8.0, "輸出單價_每百萬": 20.0, "單次輸出上限_tokens": 16000,
     "呼叫逾時_秒": 900, "同一問題改稿輪數": 2, "未核准篇後可先寫場數": 3, "平行數": 4,
-    "每篇考據上限": 4, "前文原文上限_字": 15000, "帳本上限_字": 6000, "模型": "", "推理強度": {"預設": "medium"},
+    "每篇考據上限": 4, "前文原文上限_字": 15000, "帳本上限_字": 6000, "模型": "", "推理強度": {"預設": "medium", "研究員": "low"},
     **DEEP_CONFIG,
 }
 
@@ -217,6 +217,7 @@ class WS(Deep):
         cmd = ["claude", "-p", "--tools", tools, *(["--allowedTools", tools] if tools else []), "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
                "--no-session-persistence", "--output-format", "json", "--effort", eff, "--system-prompt", system]
         if c["模型"]: cmd += ["--model", c["模型"]]
+        if tools: cmd += ["--max-budget-usd", str(c["研究員單次上限_USD"])]
         if schema: cmd += ["--json-schema", json.dumps(schema, ensure_ascii=False)]
         empty = self.p("系統/執行/空目錄"); empty.mkdir(exist_ok=True); t0 = now(); err = ""
         try:
@@ -228,7 +229,10 @@ class WS(Deep):
                    tin=sum(j["usage"].get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
                    tout=j["usage"]["output_tokens"], sec=round((now() - t0).total_seconds()))
         val = j.get("structured_output") if schema else j.get("result")
-        if j.get("is_error") or not val: raise Stop(f"模型回報錯誤（{role} {tag}）：{str(j.get('result'))[:200]}")
+        if tools and "budget" in str(j.get("subtype")):      # 查證超出單次預算：當作查無，不能讓整個流程卡在同一題
+            blank = lambda x: ("查無" if "查無" in x["enum"] else x["enum"][-1]) if "enum" in x else {k: blank(v) for k, v in x["properties"].items()} if x["type"] == "object" else [] if x["type"] == "array" else ""
+            val = blank(schema)
+        elif j.get("is_error") or not val: raise Stop(f"模型回報錯誤（{role} {tag}）：{str(j.get('result'))[:200]}")
         out.write_text(json.dumps({"value": val}, ensure_ascii=False, indent=1))
         self.log(f"  · {role} {tag} {j['total_cost_usd']:.3f} USD {round((now()-t0).total_seconds())}s")
         if os.environ.get("NOV_CRASH") == "after_call": os._exit(9)
@@ -726,7 +730,9 @@ class WS(Deep):
             ("已寫正文", written), ("作者規則", self.rules(pid)), ("這次要交的", "依作者要求更新人物設定、場景卡，並列出已寫正文中必須改的場景（rewrite）與各自的修改目標。"
             "只動真的受影響的地方，kept 說明可以完整保留的部分。未寫的場景只更新場景卡，不列入 rewrite。需要新增場景才用 new_scenes，after 填前一場編號，chapter 填章編號。"),
             ("作者要求", f"原話：{raw}\n要達成：{it['goal']}\n完成條件：{it['done_when']}")], SCHEMA["改規劃"], iid)
-        se = self.y(P + "設定.yaml")
+        se = self.y(P + "設定.yaml"); chg = [{"對象": f"人物設定 {u['name']} {u['field']}", "原": next((c.get(u["field"]) for c in se["characters"] if c["name"] == u["name"]), ""), "新": u["value"]} for u in v["character_updates"]]
+        chg += [{"對象": f"場景卡 {u['scene']} {u['field']}", "原": self.card(pid, u["scene"]).get(u["field"], ""), "新": u["value"]} for u in v["card_updates"] if u["scene"] in st["場"]]
+        self.wy(P + f"審核/{iid}-設定變更.yaml", (self.y(P + f"審核/{iid}-設定變更.yaml") or []) + chg)
         for u in v["character_updates"]:
             for c in se["characters"]:
                 if c["name"] == u["name"]: c[u["field"]] = u["value"]
@@ -744,9 +750,10 @@ class WS(Deep):
         for s in ins["場"]:
             sc = st["場"][s]; o = sc.get("指令前版本", {}).get(iid)
             if o and sc["版"]: parts.append((f"{s} 修改前", self.text(pid, st, s, o))); parts.append((f"{s} 修改後", self.text(pid, st, s)))
-        if not parts: ins["狀態"] = "已完成"; self.reply(iid, ins, "相關場景還沒寫，要求已寫進場景卡，寫作時會套用。"); return
+        if not parts and not self.rd(P + f"審核/{iid}-設定變更.yaml"): ins["狀態"] = "已完成"; self.reply(iid, ins, "相關場景還沒寫，要求已寫進場景卡，寫作時會套用。"); return
         want = [i for i in ins["項目"] if i["type"] in ("改正文", "改規劃或設定")]
-        v, _ = self.call("驗收員", [("作者原話", ins["原話"]), ("完成條件", "\n".join(f"- {i['done_when']}" for i in want)), ("原話中已另外處理、不必在這裡驗收的部分", "\n".join(f"- {i['quote']}（{i['type']}）" for i in ins["項目"] if i not in want))] + parts, SCHEMA["驗收"], iid)
+        v, _ = self.call("驗收員", [("作者原話", ins["原話"]), ("完成條件", "\n".join(f"- {i['done_when']}" for i in want)), ("原話中已另外處理、不必在這裡驗收的部分", "\n".join(f"- {i['quote']}（{i['type']}）" for i in ins["項目"] if i not in want)),
+            ("設定與場景卡的變更（尚未寫成正文的場景只會改卡片）", self.rd(P + f"審核/{iid}-設定變更.yaml"))] + parts, SCHEMA["驗收"], iid)
         n = ins["驗收次數"] = ins.get("驗收次數", 0) + 1; self.wy(P + f"審核/{iid}-驗收{n}.yaml", v)
         if v["verdict"] == "達成" or n >= 2:
             ins["狀態"] = "已完成" if v["verdict"] == "達成" else "待作者"
