@@ -33,7 +33,7 @@ class T(unittest.TestCase):
         s.tick(7); a = s.st(); s.tick(1, NOV_CRASH="before_commit"); s.tick(0); s.assertEqual(a, s.st()); s.assertTrue(any((s.w / "系統/救援").iterdir()))
     def test_05_核准版本不符要拒絕_正確才生效一次(s):
         s.tick(); s.run_("say", "核准 P01 A01 v9"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertIn("已拒絕", s.reply(1)); s.assertIn("已核准", s.reply(2))
-        s.assertEqual(s.st()["篇"]["A01"]["狀態"], "已核准"); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertIn("已拒絕", s.reply(3))
+        s.assertEqual(s.st()["篇"]["A01"]["核准版"], 1); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.assertIn("已拒絕", s.reply(3))
     def test_06_核准不會確認暫定設定_無回應不視為同意(s):
         for _ in range(5): s.tick()
         s.assertEqual(s.st()["篇"]["A01"]["狀態"], "待作者審閱"); s.assertFalse((s.w / "作品/P01/正式版").exists())
@@ -71,9 +71,19 @@ class T(unittest.TestCase):
     def test_21_中斷時作者剛寫的指示不會遺失(s):
         s.tick(3); s.run_("tick", "--tasks", "1", NOV_CRASH="before_commit"); s.run_("say", "以後所有作品都不要寫下雨"); (s.w / "作者/規則/類型/日常.md").write_text("- 新檔\n")
         s.tick(1); s.assertIn("下雨", s.reply(1)); s.assertTrue((s.w / "作者/規則/類型/日常.md").exists())
-    def test_22_全書核准後回讀一次就停_不空轉(s):
-        s.tick(); s.run_("say", "核准 P01 A01 v1"); s.tick(); s.run_("say", "核准 P01 A02 v1"); s.assertIn("回讀", s.tick()); n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
-        s.assertTrue((s.w / "作品/P01/正式版/全書.md").exists())
+    def test_22_全書核准後繼續迭代_正式版不動_最後收斂(s):
+        s.tick(20); s.tick(200, FAKE_DEEP="1"); s.run_("say", "核准 P01 A01 v1"); s.tick(1); f = s.w / "作品/P01/正式版/A01.md"; o = f.read_text(); s.cfg(連續空手幾次就收斂=5); s.tick(200, FAKE_DEEP="1", FAKE_BETTER_NEW="1")
+        s.assertTrue(any(x["狀態"] == "採用" for x in s.st()["深化"])); s.assertEqual(f.read_text(), o); s.assertGreater(s.st()["篇"]["A01"]["送審版"], 1)
+        s.tick(400); n = s.calls(); s.assertIn("收斂", s.tick()); s.assertEqual(n, s.calls())
+    def test_25_觀感類改動平手不採用(s):
+        s.tick(200, FAKE_DEEP="1"); xs = [x for x in s.st()["深化"] if x["鏡頭"] == "評論"]; s.assertTrue(xs); s.assertTrue(all(x["狀態"] == "未採用" for x in xs))
+    def test_26_累積變差會退回基準版(s):
+        s.tick(200); f = s.w / "作品/P01/進度.yaml"; d = s.st(); sc = d["場"]["S001"]; sc.update(未驗漂移=9, 基準版=1); (s.w / "作品/P01/正文/S001/v50.md").write_text("變差的版本。\n"); sc.update(版=50, 末版=50); f.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False))
+        s.tick(1, FAKE_OLD="1"); s.assertEqual(s.st()["場"]["S001"]["版"], 1)
+    def test_27_暫停深化不影響新稿(s):
+        s.tick(5); s.run_("say", "暫停深化"); s.tick(200); st = s.st(); s.assertEqual(st["篇"]["A01"]["狀態"], "待作者審閱"); n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
+    def test_28_巡迴次數有上限_即使評審永遠偏好新稿(s):
+        s.cfg(同一單位最多巡幾次=3); s.tick(900, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); s.assertTrue(all(r["次"] <= 4 for r in s.st()["巡迴"].values())); n = s.calls(); s.tick(FAKE_DEEP="1", FAKE_BETTER_NEW="1"); s.assertEqual(n, s.calls())
     def test_23_待查題會派給研究員_提問不含正文(s):
         s.tick(FAKE_ASK="1"); q = [json.loads(l) for l in (s.w / "系統/執行/費用.jsonl").read_text().splitlines() if '"研究員"' in l]; s.assertTrue(q)
         for r in q: i = (s.w / f"系統/執行/呼叫/{r['key']}/輸入.md").read_text(); s.assertNotIn("正文第一句", i); s.assertNotIn("甲乙", i)

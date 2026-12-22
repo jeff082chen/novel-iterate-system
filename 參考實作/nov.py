@@ -8,6 +8,7 @@ import sys, os, re, json, hashlib, subprocess, fcntl, datetime, threading, shuti
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import yaml
+from deep import Deep, DEEP_CONFIG, DEEP_SCHEMA, LENS
 
 HERE = Path(__file__).resolve().parent
 TZ = datetime.timezone(datetime.timedelta(hours=8))
@@ -30,8 +31,9 @@ dump = lambda o: yaml.dump(o, Dumper=_D, allow_unicode=True, sort_keys=False, wi
 
 DEFAULT_CONFIG = {
     "月上限_USD": 30.0, "輸入單價_每百萬": 8.0, "輸出單價_每百萬": 20.0, "單次輸出上限_tokens": 16000,
-    "呼叫逾時_秒": 900, "同一問題改稿輪數": 2, "整讀輪數": 1, "未核准篇後可先寫場數": 3,
-    "每篇考據上限": 4, "全書回讀輪數": 1, "前文原文上限_字": 15000, "帳本上限_字": 6000, "模型": "", "推理強度": {"預設": "medium"},
+    "呼叫逾時_秒": 900, "同一問題改稿輪數": 2, "未核准篇後可先寫場數": 3,
+    "每篇考據上限": 4, "前文原文上限_字": 15000, "帳本上限_字": 6000, "模型": "", "推理強度": {"預設": "medium"},
+    **DEEP_CONFIG,
 }
 
 S = lambda **p: {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}
@@ -73,7 +75,11 @@ SCHEMA = {
 }
 
 
-class WS:
+class WS(Deep):
+    SCHEMA = SCHEMA
+    sha = staticmethod(sha)
+    today = staticmethod(lambda: stamp()[:10])
+
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.tl = threading.Lock()
@@ -158,7 +164,7 @@ class WS:
                 pid, sid, _ = m.groups(); text = self.rd(path); self.git("checkout", "--", path)
                 st = self.y(f"作品/{pid}/進度.yaml"); sc = st["場"][sid]; sc["末版"] += 1; v = sc["末版"]
                 self.wr(f"作品/{pid}/正文/{sid}/v{v}.md", text)
-                sc.update(版=v, 狀態="待複核", 作者親改=True); self.reopen(st, sid); self.wy(f"作品/{pid}/進度.yaml", st)
+                sc.update(版=v, 狀態="待複核", 作者親改=True, 需漣漪=True); self.reopen(st, sid); self.wy(f"作品/{pid}/進度.yaml", st)
                 self.log(f"作者親改 {sid}，存為 v{v}")
         if self.dirty(): self.commit("納入作者的變更")
 
@@ -185,6 +191,9 @@ class WS:
             if r["ev"] == "預留": open_[r["id"]] = r["usd"]
             else: open_.pop(r["id"], None); spent += r["usd"]
         return spent, sum(open_.values())
+
+    def spent_today(self):
+        return sum(r["usd"] for r in map(json.loads, self.rd("系統/執行/費用.jsonl").splitlines()) if r["ev"] == "結算" and r["at"][:10] == stamp()[:10])
 
     def money(self, **r):
         with open(self.p("系統/執行/費用.jsonl"), "a") as f:
@@ -246,7 +255,7 @@ class WS:
         c = self.card(pid, sid); n = dict(title="場名", when="時間", where="地點", present="在場", pov="視角", happens="發生的事",
                                           wants="各人此刻想要的", must_not_reveal="此時不能說破", end_state="結束時的狀態", length="篇幅")
         t = "\n".join(f"{z}：{'、'.join(c[k]) if isinstance(c[k], list) else c[k]}" for k, z in n.items() if c.get(k))
-        return t + ("\n作者對這一場的要求：" + "；".join(c["作者要求"]) if c.get("作者要求") else "")
+        return t + ("\n作者對這一場的要求：" + "；".join(c["作者要求"]) if c.get("作者要求") else "") + ("\n編輯提醒（自然地做到，做不到就在旁註說明）：" + "；".join(c["編輯提醒"]) if c.get("編輯提醒") else "")
 
     def cast(self, pid, names=None):
         s = self.y(f"作品/{pid}/設定.yaml"); out = []
@@ -317,17 +326,22 @@ class WS:
                 if z == "完成": ahead += blocked is not None; continue
                 if z == "待寫":
                     if blocked and ahead >= self.cfg["未核准篇後可先寫場數"]:
-                        return ("等待", f"{blocked} 尚未核准，後續試寫已達 {ahead} 場上限")
+                        return self.iterate(pid, st, f"{blocked} 尚未核准，後續試寫已達 {ahead} 場上限；")
                     ch = st["場"][sid]["章"]
                     if self.before(st, sid) and ch not in st["已校準章"]: return ("校準", pid, ch)
                 return ({"待寫": "寫", "待檢": "檢", "待改": "改", "待複核": "複核", "待入帳": "入帳"}[z], pid, sid)
             q = next((i for i, x in enumerate(st.get("待查", [])) if x["場"] in order and "結果" not in x), None)
             if a["狀態"] == "寫作中" and q is not None and a.get("考據數", 0) < self.cfg["每篇考據上限"]: return ("考據", pid, q)
-            if a["狀態"] == "寫作中": return ("整讀", pid, aid)
-            if a["狀態"] == "可送審": return ("送審", pid, aid)
-            if a["狀態"] == "待作者審閱": blocked = blocked or f"{pid}-{aid}-v{a['送審版']}"
-        if not blocked and st["篇"] and st.get("回讀輪", 0) < self.cfg["全書回讀輪數"]: return ("回讀", pid)
-        return ("等待", f"{blocked} 等作者審閱" if blocked else "全書已核准，也回讀過；有新指示、新番外或新的回讀目的才會再開工")
+            if a["狀態"] == "寫作中": return self.next_deep(pid, st, first=True) or ("送審", pid, aid)
+            if a["狀態"] == "待作者審閱" and not a.get("核准版"): blocked = blocked or f"{pid}-{aid}-v{a['送審版']}"
+        return self.iterate(pid, st, (f"{blocked} 等作者審閱；" if blocked else ""))
+
+    def iterate(self, pid, st, why):
+        """沒有新稿可寫時：持續迭代既有稿子。累積夠多採用、或已經收斂，就出一份新的送審版。"""
+        d = self.next_deep(pid, st); big = self.cfg["累積幾項採用就出新版"]
+        for aid, a in st["篇"].items():
+            if a.get("未送採用", 0) >= (big if d else 1) and a["送審版"] and all(st["場"][s]["狀態"] == "完成" for s in st["順序"] if st["場"][s]["篇"] == aid): return ("送審", pid, aid)
+        return d or ("等待", why + "各鏡頭都已連續空手，稿子目前收斂；有新指示、新材料或新場景才會再開工")
 
     def tick(self, n):
         self.lock(); self.recover(); why = ""
@@ -337,7 +351,7 @@ class WS:
             try:
                 with self.step("　".join(map(str, t[:1] + tuple(x[0] if isinstance(x, tuple) else str(x) for x in t[1:])))):
                     getattr(self, "do_" + {"指令": "instr", "規劃": "plan", "校準": "calib", "寫": "write", "檢": "review", "改": "revise", "複核": "recheck",
-                                           "入帳": "record", "整讀": "readpart", "送審": "package", "驗收": "accept", "考據": "research", "回讀": "readbook"}[t[0]])(*t[1:])
+                                           "入帳": "record", "送審": "package", "驗收": "accept", "考據": "research", "巡迴": "lens", "深化": "deep", "深化考據": "deepresearch", "漂移": "drift", "找對標": "findbench"}[t[0]])(*t[1:])
             except Stop as e: why = str(e); self.log("停止：" + why); break
         self.render(wait=why)
         if self.dirty(): self.commit("更新狀況")
@@ -363,7 +377,7 @@ class WS:
             v, _ = self.call("規劃師", base + [("已定設定", cur), ("這次要交的", "全書篇與章的配置、主要人物變化的步驟。篇幅與篇章數以作者構想為準。")], SCHEMA["篇章"], what)
             self.wy(P + "規劃/全書.yaml", v); n = 0
             for i, a in enumerate(v["parts"], 1):
-                st["篇"][f"A{i:02d}"] = {"名": a["title"], "狀態": "寫作中", "送審版": 0, "整讀輪": 0}
+                st["篇"][f"A{i:02d}"] = {"名": a["title"], "狀態": "寫作中", "送審版": 0}
                 for c in a["chapters"]: n += 1; st["章"][f"C{n:02d}"] = {"名": c["title"], "篇": f"A{i:02d}"}
             todo.extend(f"場景:{a}" for a in st["篇"]); todo += ["覆蓋檢查", "試筆", "聲音對齊"]
         elif what.startswith("場景:"):
@@ -487,7 +501,9 @@ class WS:
         if sha(str(build())) != key_of: raise Stop("執行期間前提被改動，這份結果不採用，下一輪以新前提重做")
 
     def do_write(self, pid, sid):
-        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); build = lambda: self.pack("寫手", pid, st, sid); b = build(); k = sha(str(b))
+        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); hint = st.get("寫前提醒", {}).pop(sid, None)
+        if hint: c = self.card(pid, sid); c.setdefault("編輯提醒", []).extend(hint); self.wy(P + f"規劃/場景/{sid}.yaml", c)
+        build = lambda: self.pack("寫手", pid, st, sid); b = build(); k = sha(str(b))
         r, _ = self.call("寫手", b, None, sid); self.fresh(build, k)
         self.save_version(pid, st, sid, self.tagged(r, "正文"), self.tagged(r, "旁註"), "待檢"); self.ask(st, sid, r); self.wy(P + "進度.yaml", st)
 
@@ -564,7 +580,8 @@ class WS:
         v, _ = self.call("記錄員", [("主要人物名單", "、".join(c["name"] for c in self.y(P + "設定.yaml")["characters"])), ("正文", text)], SCHEMA["記錄"], sid)
         ok, bad = self.verify_quotes(v["entries"], text); self.wy(P + f"帳本/{sid}.yaml", {"依據版本": sc["版"], "summary": v["summary"], "end_state": v["end_state"], "entries": ok, "剔除": bad})
         sc.update(狀態="完成", 目標=[], 改輪=0); sc.pop("作者親改", None)
-        if old:   # 舊場重寫：後面已完成、人物有交集的場景要重新查核
+        if old and sc.pop("需漣漪", None):   # 作者要求或親改造成的舊場改寫；迭代造成的改動由「重讀」鏡頭一次檢查全書
+            # 舊場重寫：後面已完成、人物有交集的場景要重新查核
             who = set(self.card(pid, sid)["present"])
             for s in st["順序"][st["順序"].index(sid) + 1:]:
                 if st["場"][s]["狀態"] == "完成" and who & set(self.card(pid, s)["present"]): st["場"][s]["狀態"] = "待複核"
@@ -585,32 +602,6 @@ class WS:
             out.append(self.text(pid, st, s, sc.get(ver)))
         return "\n\n".join(out)
 
-    def do_readpart(self, pid, aid):
-        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); a = st["篇"][aid]; ids = [s for s in st["順序"] if st["場"][s]["篇"] == aid]
-        if a["整讀輪"] >= self.cfg["整讀輪數"]: a["狀態"] = "可送審"; self.wy(P + "進度.yaml", st); return
-        txt = self.part_text(pid, st, aid); reps = self.repeats({s: self.text(pid, st, s) for s in ids})
-        v, _ = self.call("冷讀者", [("連續正文", txt), ("程式統計到的重複字串（是否構成問題由你判斷）", "\n".join(reps))], SCHEMA["冷讀"], aid)
-        ok, bad = self.verify_quotes(v["issues"], txt); self.wy(P + f"審核/{aid}-整讀{a['整讀輪']+1}.yaml", {**v, "issues": ok, "引文不實而剔除": bad, "重複字串": reps}); a["整讀輪"] += 1; hit = {}
-        for i in ok:
-            if i["severity"] == "必改":
-                s = next((s for s in ids if self.norm(i["quote"]) in self.norm(self.text(pid, st, s))), None)
-                if s: hit.setdefault(s, []).append(f"（整讀）「{i['quote']}」：{i['effect']}｜方向：{i['direction']}")
-        for s, g in hit.items(): st["場"][s].update(狀態="待改", 目標=g, 改輪=0)
-        if not hit: a["狀態"] = "可送審"
-        self.wy(P + "進度.yaml", st)
-
-    def do_readbook(self, pid):
-        """全書核准後從頭讀一次。必改處另開候選稿，核准前正式版不動。"""
-        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); txt = "\n\n".join(f"# {a['名']}\n\n{self.part_text(pid, st, k)}" for k, a in st["篇"].items())
-        self.wr(P + "正式版/全書.md", txt + "\n"); st["回讀輪"] = st.get("回讀輪", 0) + 1
-        v, _ = self.call("冷讀者", [("連續正文（全書）", txt)], SCHEMA["冷讀"], f"全書{st['回讀輪']}"); ok, bad = self.verify_quotes(v["issues"], txt)
-        self.wy(P + f"審核/全書回讀{st['回讀輪']}.yaml", {**v, "issues": ok, "引文不實而剔除": bad})
-        for i in ok:
-            s = next((s for s in st["順序"] if self.norm(i["quote"]) in self.norm(self.text(pid, st, s))), None)
-            if s and i["severity"] == "必改":
-                sc = st["場"][s]; sc.update(狀態="待改", 改輪=0, 目標=(sc["目標"] if sc["狀態"] == "待改" else []) + [f"（回讀）「{i['quote']}」：{i['effect']}｜方向：{i['direction']}"]); self.reopen(st, s)
-        self.wy(P + "進度.yaml", st)
-
     def do_package(self, pid, aid):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); a = st["篇"][aid]; a["送審版"] += 1; v = a["送審版"]; D = f"作者/審閱/{pid}-{aid}-v{v}/"
         txt = f"# {a['名']}\n\n{self.part_text(pid, st, aid)}\n"; ids = [s for s in st["順序"] if st["場"][s]["篇"] == aid]
@@ -630,7 +621,7 @@ class WS:
         self.wr(D + "待決.md", f"# 需要你決定的事\n\n核准請在收件匣寫：核准 {pid} {aid} v{v}\n退修請寫：退修 {pid} {aid} v{v}｜你的意見\n\n## 影響較大的暫定設定\n\n"
                 + ("\n".join(f"- {d['編號']}　{d['claim']}\n  - 理由：{d['why']}\n  - 替代：{d['alternative']}" for d in dec) or "無")
                 + "\n\n核准這一篇不等於確認上列設定。要確認請寫「確認 D01」，要改就直接說。\n\n## 系統改了仍沒解決的問題\n\n" + ("\n".join(f"- {s}　{r}" for s, r in res) or "無") + "\n")
-        a["狀態"] = "待作者審閱"; self.wy(P + "進度.yaml", st)
+        a.update(狀態="待作者審閱", 未送採用=0); self.wy(P + "進度.yaml", st)
 
     # ---------- 作者指令 ----------
     def unread(self):
@@ -660,6 +651,7 @@ class WS:
     def fixed(self, iid, ins, raw, s):
         """固定格式指令：純程式處理，零費用，版本不符就拒絕。"""
         say = lambda t, z="已完成": (ins.update(狀態=z), self.reply(iid, ins, t), True)[-1]
+        if raw in ("暫停深化", "恢復深化"): s["深化"] = raw == "恢復深化"; self.wy("系統/狀態.yaml", s); return say(f"已{raw}。新稿的寫作與必要檢查不受影響。")
         if raw in ("暫停創作", "全部暫停"): s["模式"] = raw; self.wy("系統/狀態.yaml", s); return say(f"已{raw}。寫「恢復」即可繼續。")
         if raw in ("恢復", "繼續"): s["模式"] = "運作"; self.wy("系統/狀態.yaml", s); return say("已恢復工作。這不代表核准任何版本。")
         if m := re.fullmatch(r"切換專案\s*(P\d+)", raw):
@@ -681,14 +673,14 @@ class WS:
         if m := re.fullmatch(r"(核准|退修)\s*(P\d+)\s*(A\d+)\s*v(\d+)(?:[｜|](.*))?", raw, re.S):
             act, pid, aid, v, note = m[1], m[2], m[3], int(m[4]), (m[5] or "").strip(); f = f"作品/{pid}/進度.yaml"; st = self.y(f); a = st.get("篇", {}).get(aid); z = self.y(f"作品/{pid}/送審/{aid}-v{v}.yaml")
             if not a or not z: return say(f"找不到送審版 {pid} {aid} v{v}。", "已拒絕")
-            if v != a["送審版"] or a["狀態"] != "待作者審閱": return say(f"{pid} {aid} v{v} 不是目前待審的版本（目前送審到 v{a['送審版']}，狀態「{a['狀態']}」），沒有套用。", "已拒絕")
+            if a.get("核准版") == v: return say(f"{pid} {aid} v{v} 先前已核准，沒有重複套用。", "已拒絕")
             if sha(self.rd(f"作者/審閱/{pid}-{aid}-v{v}/正文.md")) != z["雜湊"]: return say("審閱包的正文和送審時不同。若你直接改了審閱包，請說明要採用哪些改動；沒有核准。", "待作者")
             if act == "核准":
-                a.update(狀態="已核准", 核准版=v)
+                a.update(狀態="已核准" if v == a["送審版"] else a["狀態"], 核准版=v)
                 for sid, ver in z["場景版本"].items(): st["場"][sid]["核准版"] = ver
                 self.wy(f, st); self.wr(f"作品/{pid}/正式版/{aid}.md", self.rd(f"作者/審閱/{pid}-{aid}-v{v}/正文.md")); return say(f"{pid} {aid} v{v} 已核准並存為正式版。暫定設定沒有因此被確認。")
             if not note: return say("退修需要說明想改什麼，例如：退修 P01 A01 v1｜結尾太快。", "待作者")
-            a["狀態"] = "寫作中"; self.wy(f, st); self.interpret(iid, ins, note, pid, aid); self.learn(pid, iid, raw); return True
+            a["狀態"] = "寫作中"; self.revive(st); self.wy(f, st); self.interpret(iid, ins, note, pid, aid); self.learn(pid, iid, raw); return True
         return False
 
     def interpret(self, iid, ins, raw, pid, aid=None):
@@ -717,7 +709,7 @@ class WS:
             sc = st["場"][sid]
             if sc["版"]:
                 old = sc["目標"] if sc["狀態"] == "待改" else []
-                sc.update(狀態="待改", 目標=old + [f"（作者要求 {iid}）{goal}｜作者原話：{raw}"], 改輪=0, 指令=iid)
+                sc.update(狀態="待改", 目標=old + [f"（作者要求 {iid}）{goal}｜作者原話：{raw}"], 改輪=0, 指令=iid, 需漣漪=True)
                 sc.setdefault("指令前版本", {})[iid] = sc["版"]
                 if keep: sc["保留"] = sc.get("保留", []) + [keep]
                 self.reopen(st, sid)
@@ -798,6 +790,8 @@ class WS:
             L_ += [f"專案　{pid}　{se.get('title', '（規劃中）')}　模式：{s['模式']}", f"進度　{len(st['順序'])} 場中完成 {c['完成']} 場，已寫 {words} 字",
                    "各篇　" + "　".join(f"{k}〈{a['名']}〉{a['狀態']}" for k, a in st["篇"].items())]
             rv = [f"審閱/{pid}-{k}-v{a['送審版']}/" for k, a in st["篇"].items() if a["狀態"] == "待作者審閱"]
+            xs = [x for x in st.get("深化", []) if x["狀態"] in ("採用", "未採用")]
+            if xs: L_.append(f"迭代　試改 {len(xs)} 項，採用 {sum(x['狀態'] == '採用' for x in xs)} 項　細節見「迭代紀錄.md」"); self.iter_page(pid, st)
             if rv: L_ += ["", "等你看　" + "、".join(rv), "　　　　先讀「正文.md」，要決定的事在「待決.md」"]
         L_ += ["", f"剛完成　{doing}" if doing else "", f"停在這裡的原因　{wait}" if wait else ""]
         ins = [self.y("系統/指令", f.name) | {"id": f.stem} for f in sorted(self.p("系統/指令").glob("I*.yaml"))]
@@ -829,7 +823,7 @@ def report(ws):
     out.append(f"| 合計 | {sum(b[0] for b in by.values())} | {sum(b[1] for b in by.values()):.2f} | | | |"); c = collections.Counter(); words = 0
     for pd in sorted(ws.p("作品").glob("P*")):
         st = ws.y("作品", pd.name, "進度.yaml"); words += sum(len(ws.norm(ws.text(pd.name, st, x))) for x in st["順序"] if st["場"][x]["版"])
-        for f in (pd / "審核").glob("*.yaml"):
+        for f in (pd / "審核").rglob("*.yaml"):
             v = yaml.safe_load(f.read_text())
             c["引文不實剔除"] += len(v.get("引文不實而剔除", []))
             for i in v.get("查核", []): c["查核" + i["severity"]] += 1

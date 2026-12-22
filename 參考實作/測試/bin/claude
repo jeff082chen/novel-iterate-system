@@ -14,6 +14,10 @@ def gen(s, k=""):
     if "enum" in s:
         e = s["enum"]
         if k == "severity": return "必改" if os.environ.get("FAKE_MUST") else "建議"
+        if k == "better" and (os.environ.get("FAKE_BETTER_NEW") or os.environ.get("FAKE_OLD")):   # 靠標記分辨新舊，模擬與位置無關的偏好
+            a_, b_ = user.split("【甲】")[1].split("【乙】")[0], user.split("【乙】")[1]; g = lambda z: (re.findall(r"深(\d+)", z) or [0])[0]
+            if os.environ.get("FAKE_OLD"): return "乙" if "變差" in a_ else "甲"
+            return "甲" if int(g(a_)) > int(g(b_)) else "乙"
         if k == "better": return os.environ.get("FAKE_BETTER", e[-1])
         if k == "verdict": return os.environ.get("FAKE_VERDICT", e[0])
         if k == "type" and "改正文" in e: return "改正文" if "S001" in user.split("【作者訊息")[-1] else "常設規則" if "以後" in user.split("【作者訊息")[-1] else "討論"
@@ -27,12 +31,15 @@ def gen(s, k=""):
         n = {"parts": 2, "chapters": 1, "voices": 3, "scenes": int(os.environ.get("FAKE_SCENES", "2"))}.get(k, 1)
         return [gen(s["items"], k) for _ in range(n)]
     if s["type"] == "boolean": return False
+    if k == "scene": return "S001" if os.environ.get("FAKE_DEEP") else "無"
     if k == "chapter": return re.findall(r"只能填：(C\d+)", user)[0]
     if k in ("name", "pov"): return "甲乙"
     if k == "quote": return user.split("】\n")[-1].strip() if "作者訊息" in user else quote()
     if k == "basis": return "想要：假的want欄位"
     if k == "end_state": return "" if os.environ.get("FAKE_GAP") else "停在門口"
+    if k == "goal" and os.environ.get("FAKE_BETTER_NEW"): return "目標" + h
     return f"假的{k}欄位"
-v = gen(sc) if sc else f"<正文>\n第{h}場的正文第一句話。後面還有別的內容。\n</正文>\n<旁註>無</旁註><回應>已改</回應><待查>{'某條鐵路支線在二〇二三年是否仍有營運？' if os.environ.get('FAKE_ASK') else ''}</待查>"
+n_ = max([int(x) for x in re.findall(r"深(\d+)", user)] or [0]) + 1 if "寫得更好" in sysp else 0
+v = gen(sc) if sc else f"<正文>\n{'深%d ' % n_ if n_ else ''}第{h}場的正文第一句話。後面還有別的內容。\n</正文>\n<旁註>無</旁註><回應>已改</回應><待查>{'某條鐵路支線在二〇二三年是否仍有營運？' if os.environ.get('FAKE_ASK') else ''}</待查>"
 print(json.dumps({"is_error": False, "result": v if not sc else "", "structured_output": v if sc else None, "total_cost_usd": 0.01,
                   "usage": {"input_tokens": 10, "output_tokens": 10}}, ensure_ascii=False))
