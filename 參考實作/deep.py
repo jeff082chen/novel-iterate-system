@@ -76,7 +76,8 @@ class Deep:
             if st["場"][s].get("未驗漂移", 0) >= self.cfg["幾次採用後檢查漂移"]: return ("漂移", pid, s)
         seen = lambda k: [r["次"] for u, r in st.get("巡迴", {}).items() if u.startswith(k + ":")]
         share = lambda k: self.rate(st, k) / (1 + sum(seen(k)) / max(1, len(self.units(pid, st, k))))    # 採用率除以平均已巡次數，避免贏最多的鏡頭獨占
-        order = list(LENS) if first else sorted(LENS, key=lambda k: -share(k))
+        heavy = self.cfg.get("鏡頭比重", {})
+        order = list(LENS) if first else sorted(LENS, key=lambda k: -share(k) * heavy.get(k, 1))
         for lens in order:
             us = self.units(pid, st, lens); us = dict(sorted(us.items(), key=lambda k: st.get("巡迴", {}).get(f"{lens}:{k[0]}", {}).get("次", 0)))      # 看過最少次的先，否則前面的場景會被一看再看
             for u, ids in us.items():
@@ -105,7 +106,7 @@ class Deep:
         if lens == "重讀":
             todo = "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in st["順序"] if st["場"][s]["狀態"] == "待寫")
             loose = "\n".join(f"[{s}] {e['content']}" for s in ids for e in self.y(P + f"帳本/{s}.yaml").get("entries", []) if e["kind"] in ("承諾", "異狀"))
-            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), past, ("到目前為止的正文", full)], "重讀")
+            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st), past, ("到目前為止的正文", full)], "重讀")
             for i in v["items"]:
                 good = [q for q in i["quotes"] if have(q)]
                 if len(good) < (2 if i["type"] == "吃書" else 1): continue
@@ -138,7 +139,7 @@ class Deep:
 
         def run(u):
             r = st.setdefault("巡迴", {}).setdefault(f"考據:{u}", {"次": 0, "空手": 0}); c = self.card(pid, u)
-            return self.call("考據師", [("時空", f"{place}\n這一場：{c['when']}　{c['where']}"), ("在場人物", self.cast(pid, c["present"])), ("已經查過的問題", asked), ("這個鏡頭以前提過的", self.past(st, "考據", [u])), ("正文", self.text(pid, st, u))],
+            return self.call("考據師", [("時空", f"{place}\n這一場：{c['when']}　{c['where']}"), self.bible(pid, st, u, own=True), ("在場人物", self.cast(pid, c["present"])), ("已經查過的問題", asked), ("這個鏡頭以前提過的", self.past(st, "考據", [u])), ("正文", self.text(pid, st, u))],
                              DEEP_SCHEMA["考據規劃"], f"考據{u}#{r['次']+1}", sample=r["次"])[0]
         with ThreadPoolExecutor(self.cfg["平行數"]) as ex: res = list(ex.map(run, units))
         for u, v in zip(units, res):
@@ -208,7 +209,7 @@ class Deep:
         mats = "\n".join(f"- {k['問題']}\n  {k['answer']}（適用：{k['valid_for']}）" for k in (self.y(f"共用/考據/{m}.yaml") for m in x["材料"]))
         n, m = self.size(self.text(pid, st, sid)), self.limit(pid, sid); room = "" if m >= 10 ** 9 or x.get("篇幅") else f"\n\n篇幅：這一場預定{c['length']}，原稿約 {n} 字。" + (f"改完不得超過 {int(min(m, n * (1 + self.cfg['考據增幅上限']))) if x['鏡頭'] == '考據' else m} 字。" if n < m else "已經超過預定，改完不得比原稿長：要加東西，就先刪掉作用重複的段落。")
         undone = "\n".join("- " + y["目標"].split("｜")[0][:200] for y in st["深化"] if y["場"] == sid and y["狀態"] == "作者還原")
-        return [("時空", self.world(pid)), ("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), ("作者撤回過的改動（不要再做同樣的事）", undone), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
+        return [("時空", self.world(pid)), self.bible(pid, st, sid, own=True), ("敘述聲音", self.rd(P + "聲音.md")), ("在場人物", self.cast(pid, c["present"])), ("帳本：已成立的事", self.facts(pid, st, sid, c["present"])), *self.extra("深化者", pid, st, sid), ("作者撤回過的改動（不要再做同樣的事）", undone), ("前文的最後一段", self.prev_text(pid, st, sid)[1][-3000:]),
                 ("下一場的開頭", self.text(pid, st, nx)[:800] if nx else ""), ("作者規則", self.rules(pid)), ("此時不能說破", c.get("must_not_reveal", "")), ("考據材料", mats), ("原稿", self.text(pid, st, sid)),
                 ("必須保留", "\n".join("- " + k for k in [k for k in sc.get("保留", []) if self.norm(k) not in self.norm(x["目標"])] + sc.get("作者句", []))), ("目標", x["目標"] + room)]
 
