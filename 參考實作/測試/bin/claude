@@ -49,7 +49,7 @@ def gen(s, k=""):
         if k == "decisions" and os.environ.get("FAKE_DEC"): return [gen(s["items"], k) for _ in range(3)]
         want = user.split("【作者要求")[-1] if "【作者要求】" in user else ""
         if k == "new_chapters" and "新的一章" in want: return [{"id": "新章1", "after": "C01", "title": "搬完之後", "happens": "收拾"}]
-        if k == "new_scenes" and "新的一章" in want: return [{**{x: "假的" + x for x in s["items"]["properties"]}, "after": "S002", "chapter": "新章1", "title": "新章第一場", "present": ["甲乙"], "depends_on": [], "length": "2000"}]
+        if k == "new_scenes" and "新的一章" in want: r = [{**{x: "假的" + x for x in s["items"]["properties"]}, "after": "S002", "chapter": "新章1", "title": "新章第一場", "present": ["甲乙"], "depends_on": [], "length": "2000"}]; return r + ([{**r[0], "title": "新章第二場"}] if "兩場" in want else [])
         if k == "move_scenes" and "新的一章" in want: return [{"scene": "S002", "after": "", "chapter": "新章1"}]
         if k in ("depends_on", "updates", "character_updates", "setting_updates", "new_characters", "relation_updates", "card_updates", "rewrite", "remove_scenes", "move_scenes", "new_scenes", "new_chapters", "decisions", "rest_steps", "arc_updates"): return []
         if k == "arcs" and os.environ.get("FAKE_NOARC"): return []

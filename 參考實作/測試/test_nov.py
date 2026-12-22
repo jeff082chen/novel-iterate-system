@@ -375,4 +375,17 @@ class T(unittest.TestCase):
         s.tick(100); p = yaml.safe_load(f.read_text()); r = [r for a in p["arcs"] for r in a["到達"]]; s.assertTrue(r); s.assertTrue(all(x["實際"] for x in r))
 
 
+
+    def test_111_一次新增兩場都接在同一場之後_照列出的順序排(s):
+        s.done(); s.run_("say", "後半移到新的一章，分兩場"); s.tick(1); st = s.st(); w = s.ws(); t = {w.card("P01", x)["title"]: x for x in st["順序"]}
+        a, b = t["新章第一場"], t["新章第二場"]; s.assertEqual(st["順序"].index(b), st["順序"].index(a) + 1); s.assertIn(a, w.card("P01", b)["depends_on"])
+
+    def test_112_意思上的雷同_交查核員看_點到的寫進重交要求(s):
+        w = s.ws(); seen = []; g = lambda n: {"name": n, "basics": "店員", "nature": "普通", "want": "", "speech": "短", "speech_samples": [], "traits": []}
+        w.call = lambda role, blocks, sch, tag: (seen.append((role, tag, dict(blocks))) or ({"items": [{"who": ["甲", "乙"], "what": "都先答應再躲。", "change": "乙改成當場拒絕。"}] * 4}, ""))
+        r = w.alike([g("甲"), g("乙"), g("丙")], [], "定位"); s.assertEqual(len(r), 3); s.assertIn("乙改成當場拒絕", r[0]); s.assertEqual(seen[0][:2], ("查核員", "定位同模")); s.assertNotIn("只列弧線", seen[0][2]["這次要交的"])
+        w.alike([g("甲"), g("乙"), g("丙")], [{"who": "甲", "change": "變得更固執"}], "篇章"); s.assertIn("變得更固執", seen[1][2]["弧線"]); s.assertIn("只列弧線", seen[1][2]["這次要交的"]); s.assertEqual(w.alike([g("甲"), g("乙")], [], "x"), [])
+        v = {"原": 1}; s.assertIs(w.vary(v, [], [], "定位", "x"), v); n = len(seen); w.vary(v, r, [("人物太像同一個模子", r[0])], "定位", "定位"); s.assertEqual(seen[n][:2], ("規劃師", "定位差異"))
+        s.assertNotIn("先答應再說", (NOV.parent / "提示/規劃師.md").read_text())
+
 if __name__ == "__main__": unittest.main()

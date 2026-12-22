@@ -12,7 +12,7 @@ import yaml
 from deep import Deep, DEEP_CONFIG, DEEP_SCHEMA, LENS
 from bible import Bible, BIBLE_CONFIG, ENTRY
 from people import People, PEOPLE_SCHEMA
-from cast import KINDS, person, brief, set_field, same_mold, same_arcs
+from cast import KINDS, person, brief, set_field, same_mold, same_arcs, SAME, SAME_Q
 from density import Density, DENSITY_SCHEMA
 from author import Author, AUTHOR_SCHEMA
 
@@ -415,6 +415,12 @@ class WS(Author, Deep, Bible, People, Density):
         t = "\n".join(f"{z}：{'、'.join(c[k]) if isinstance(c[k], list) else c[k]}" for k, z in n.items() if c.get(k))
         return t + ("\n作者對這一場的要求：" + "；".join(c["作者要求"]) if c.get("作者要求") else "") + ("\n編輯提醒（自然地做到，做不到就在旁註說明）：" + "；".join(c["編輯提醒"]) if c.get("編輯提醒") else "")
 
+    def alike(self, cs, arcs, tag):
+        """欄位比不出意思上的雷同，請查核員看整組人。有弧線時只問弧線。"""
+        if len(cs) < 3: return []
+        q = SAME_Q + ("人物已經定了，這次只列弧線的問題。" if arcs else ""); v, _ = self.call("查核員", [("人物", "\n\n".join(person(c) for c in cs)), ("弧線", "\n".join(f"{a['who']}：{a['change']}" for a in arcs) or "（還沒有，不用看）"), ("這次要交的", q)], SAME, tag + "同模")
+        return [f"{'、'.join(x['who'])}：{x['what']}改法：{x['change']}" for x in v["items"][:3]]
+
     def vary(self, v, bad, blocks, sch, tag):
         """整組人太像時請規劃師重交一次。只重交一次，沒改好也照用，不為此卡住。"""
         return self.call("規劃師", blocks, SCHEMA[sch], tag + "差異")[0] if bad else v
@@ -613,11 +619,11 @@ class WS(Author, Deep, Bible, People, Density):
         elif what == "角色起點": self.do_origin(pid, st, base, cur)
         elif what == "定位":
             v, _ = self.call("規劃師", base + [("這次要交的", "書名、類型（genre：一句話寫明題材、讀者群與語言，供尋找同類作品，不得透露本作情節或人名）、前提、時空（setting：年代、地方與每一場都用得到的幾條規則，六百字以內；細節接下來會寫進設定集，這裡不要先寫）、三種敘述聲音（voices：第一種是你最推薦的完整組合；第二、第三種各只改其中一項，例如只改敘述的距離、只改好笑的來源、只改句子長短，其餘逐字照第一種，name 寫明改了哪一項，作者才比得出差別）、主要人物、雙向關係、高影響決策。主要人物的 traits 從種類裡挑，每人二到四樣，各人挑的不一樣；同一種最多一半的人有。想不到就少寫，不要湊。want 沒有特別想要什麼就留空。")], SCHEMA["定位"], what)
-            v = self.vary(v, same_mold(v["characters"]), [("已定的內容", dump(v)), ("人物太像同一個模子", "\n".join(same_mold(v["characters"]))), ("這次要交的", "整份重交。只改上面列出的人物特徵：拿掉勉強的，或換成更像他的另一種，其餘照抄。不要為了補數量另外編。")], "定位", what)
+            bad = same_mold(v["characters"]) + self.alike(v["characters"], [], what); v = self.vary(v, bad, base + [("已定的內容", dump(v)), ("人物太像同一個模子", "\n".join("- " + x for x in bad)), ("這次要交的", "整份重交。上面點到的人照指的方向改，改到換掉名字也認得出是誰；沒點到的人與其他內容照抄，跟著受影響的關係一起改。特徵勉強的拿掉，不要為了補數量另外編，也不要改完又跟別人一樣。")], "定位", what)
             meta.setdefault("對標類型", v.pop("genre")); self.wy(P + "作品.yaml", meta); dec(v.pop("decisions")); self.wy(P + "設定.yaml", v)
         elif what == "篇章":
             v, _ = self.call("規劃師", base + [("已定設定", cur), ("這次要交的", "全書篇與章的配置，以及人物弧線。篇幅與篇章數以作者構想為準。弧線只寫真的會變的人，沒有變的人不寫；變的方向各不相同，有人變好、有人變得更糟或更固執、有人只是跟某個人的關係變了，不要每個人都是「從不肯講變成肯講」。各章起頭、走法、收法也不要一樣：有的出事，有的順利做完，有的只是待著，有的從別人的事情被捲進去。")], SCHEMA["篇章"], what)
-            c = self.y(P + "設定.yaml")["characters"]; bad = same_arcs(v["arcs"], c); v = self.vary(v, bad, base + [("已定設定", cur), ("已定的內容", dump(v)), ("人物太像同一個模子", "\n".join(bad)), ("這次要交的", "整份重交。只改弧線，其餘照抄。")], "篇章", what)
+            c = self.y(P + "設定.yaml")["characters"]; bad = same_arcs(v["arcs"], c) + self.alike(c, v["arcs"], what); v = self.vary(v, bad, base + [("已定設定", cur), ("已定的內容", dump(v)), ("人物太像同一個模子", "\n".join("- " + x for x in bad)), ("這次要交的", "整份重交。只改上面點到的弧線，以及跟著要改的那幾章，其餘照抄。人物設定已經定了，這裡不改人物；可以讓某個人沒有弧線。")], "篇章", what)
             self.wy(P + "規劃/全書.yaml", v); n = 0
             for i, a in enumerate(v["parts"], 1):
                 st["篇"][f"A{i:02d}"] = {"名": a["title"], "狀態": "寫作中", "送審版": 0}
@@ -1055,9 +1061,9 @@ class WS(Author, Deep, Bible, People, Density):
             a = next((a for a in plan.get("parts", []) if any(c["title"] == st["章"][near]["名"] for c in a["chapters"])), None)
             if a: i = next(i for i, c in enumerate(a["chapters"]) if c["title"] == st["章"][near]["名"]); a["chapters"].insert(i + 1 if n["after"] in st["章"] else i, {"title": n["title"], "happens": n["happens"]}); self.wy(P + "規劃/全書.yaml", plan)
             chg.append({"對象": f"新增一章 {k}", "原": "", "新": n["title"]})
-        chap = lambda x, default: ids.get(x.strip()) or (x.strip() if x.strip() in st["章"] else default); made = {}
+        chap = lambda x, default: ids.get(x.strip()) or (x.strip() if x.strip() in st["章"] else default); tail = {}
         for n in v["new_scenes"]:
-            after = made.get(n["after"], n["after"]); n.pop("after")
+            spot = (n["after"], n["chapter"].strip()); after = tail.get(spot, n["after"]); n.pop("after")      # 幾場都寫接在同一場之後：照列出的順序排
             k = chap(n["chapter"], None)
             if after not in o:      # 接在這一批自己新增的場後面、或新章的第一場：接在最近一場新增的，或前一章的最後一場
                 prev = st["章"][k].get("接在") if k else None; after = next((x for x in reversed(o) if k and st["場"][x]["章"] == k), None) or next((x for x in reversed(o) if st["場"][x]["章"] == prev), None)
@@ -1065,7 +1071,7 @@ class WS(Author, Deep, Bible, People, Density):
             k = k or st["場"][after]["章"]; g = [x for x in o if st["場"][x]["章"] == k]
             if st["場"][after]["章"] != k and g: after = o[o.index(g[0]) - 1] if o.index(g[0]) else after
             elif st["場"][after]["章"] != k: after = [x for x in o if st["場"][x]["章"] == st["場"][after]["章"]][-1]      # 新章要接在整章後面，不能插進前一章中間
-            n["chapter"] = k; sid = self.add_scene(pid, st, n, after); made[sid] = sid; ins_new.append(sid); self.reopen(st, sid); chg.append({"對象": f"新增場景 {sid}（{st['章'][k]['名']}）", "原": "", "新": n["title"] + "：" + n["happens"]})
+            n["chapter"] = k; n["depends_on"] = list(dict.fromkeys(n["depends_on"] + ([tail[spot]] if spot in tail else []))); sid = self.add_scene(pid, st, n, after); tail[spot] = sid; ins_new.append(sid); self.reopen(st, sid); chg.append({"對象": f"新增場景 {sid}（{st['章'][k]['名']}）", "原": "", "新": n["title"] + "：" + n["happens"]})
         self.fix_refs(pid, st)
         for s in v["remove_scenes"]:
             if s not in o or len(o) < 2: continue

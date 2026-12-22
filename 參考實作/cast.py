@@ -48,3 +48,13 @@ def same_arcs(arcs, cs):
     """是不是每個人都被安排了改變。"""
     who = {a["who"] for a in arcs}; n = len(cs)
     return [f"{n} 個主要人物全部都有弧線。至少一個人應該從頭到尾沒有變，或只是被別人的變化影響；拿掉最勉強的一條"] if n >= 4 and all(c["name"] in who for c in cs) else []
+
+
+# 欄位比不出意思上的雷同，請查核員看。常見的慣性只列在這裡給檢查的人看，不寫進規劃師的提示：寫給寫的人看，就會變成模板。
+SAME = {"type": "object", "additionalProperties": False, "required": ["items"], "properties": {"items": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["who", "what", "change"], "properties": {"who": {"type": "array", "items": {"type": "string"}}, "what": {"type": "string"}, "change": {"type": "string"}}}}}}
+SAME_Q = ("看整組人像不像同一個模子做的，不評單一個人好不好。只列這三種："
+    "一、兩個以上的人只有職業和年紀不同，遇到事情的反應會一樣；"
+    "二、好幾個人的性情或弧線，換掉名字就是同一句話，或都是同一種改變；"
+    "三、某個人只有一個標籤，拿掉那個標籤就不知道他是誰。\n"
+    "模型寫人物有固定的慣性，請特別對照：先答應再說、做不到才躲；答應太快，後來學會先講清楚條件；不講心事，後來比較肯講；從依賴別人變成自己負責；嘴硬心軟；愛算帳、凡事講價；不多話但什麼都看得準的年長者；老實講規矩的年輕人。一個人這樣不算錯，兩個以上的人都這樣、或弧線多半是同一種改變才列。\n"
+    "who 寫是哪些人，what 用一句話寫他們哪裡一樣，change 寫改哪一個人、往什麼方向改，只給方向，不要替他想好新設定。最多三項，最明顯的先列。沒有就交空清單。")
