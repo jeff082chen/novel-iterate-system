@@ -427,6 +427,7 @@ class WS(Deep):
 
     # ---------- 規劃 ----------
     def new(self, pid, idea):
+        if not re.fullmatch(r"P\d{2,}", pid) or self.p("作品", pid).exists(): sys.exit(f"{pid} 已存在或編號格式不對，沒有建立")
         self.lock(); self.recover()
         self.wy(f"作品/{pid}/作品.yaml", {"ID": pid, "類型": [], "構想原文": idea.strip()})
         self.wr(f"作者/規則/{pid}.md", f"# {pid} 專屬規則\n\n")
@@ -953,7 +954,7 @@ def report(ws):
             c["引文不實剔除"] += len(v.get("引文不實而剔除", []))
             for i in v.get("查核", []): c["查核" + i["severity"]] += 1
             for i in (v.get("冷讀") or v).get("issues", []) if "keep_reading" in (v.get("冷讀") or v) else []: c["閱讀" + i["severity"]] += 1
-            if "採用" in v: c["改稿採用" if v["採用"] else "改稿未採用"] += 1; t = v.get("票") or [0, 0]; c["兩次評比一致" if t[0] == t[1] else "兩次評比不一致"] += 1; c["改稿遺失保留句"] += len(v["未保住的句子"])
+            if "採用" in v: c["改稿採用" if v["採用"] else "改稿未採用"] += 1; t = v.get("票") or [0, 0]; c["兩次評比一致" if t[0] == t[1] else "兩次評比不一致"] += 1; c["改稿遺失保留句"] += len(v.get("未保住的句子", []))
     out += ["", "　".join(f"{k} {n}" for k, n in sorted(c.items())), "", f"現有正文 {words} 字，" + (f"每萬字 {sum(b[1] for b in by.values()) / words * 10000:.2f} USD" if words else "尚無法計算每萬字費用")]
     out += ["", "| 作品 | 鏡頭 | 試改 | 採用 | 其中勝出 | 巡迴次數 |", "|---|---|---|---|---|---|"]; vs = []
     for pd in sorted(ws.p("作品").glob("P*")):

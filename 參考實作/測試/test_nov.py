@@ -79,7 +79,7 @@ class T(unittest.TestCase):
         s.tick(200, FAKE_DEEP="1"); xs = [x for x in s.st()["深化"] if x["鏡頭"] == "評論"]; s.assertTrue(xs); s.assertTrue(all(x["狀態"] == "未採用" for x in xs))
     def test_26_累積變差會退回基準版(s):
         s.tick(200); f = s.w / "作品/P01/進度.yaml"; d = s.st(); sc = d["場"]["S001"]; sc.update(未驗漂移=9, 基準版=1); (s.w / "作品/P01/正文/S001/v50.md").write_text("變差的版本。\n"); sc.update(版=50, 末版=50); f.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False))
-        s.tick(1, FAKE_OLD="1"); s.assertEqual(s.st()["場"]["S001"]["版"], 1)
+        s.tick(1, FAKE_OLD="1"); s.assertEqual(s.st()["場"]["S001"]["版"], 1); s.assertEqual(s.run_("report").returncode, 0)
     def test_27_暫停深化不影響新稿(s):
         s.tick(5); s.run_("say", "暫停深化"); s.tick(200); st = s.st(); s.assertEqual(st["篇"]["A01"]["狀態"], "待作者審閱"); n = s.calls(); s.tick(); s.assertEqual(n, s.calls())
     def test_29_採用率最高的鏡頭不會獨占(s):
@@ -164,5 +164,7 @@ class T(unittest.TestCase):
         s.tick(); s.tick(); g = lambda: subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=s.w, capture_output=True, text=True).stdout; a = g(); s.tick(); s.tick(); s.assertEqual(a, g())
     def test_51_寫手與查核員拿得到時空(s):
         s.tick(12); xs = [p.read_text() for p in (s.w / "系統/執行/呼叫").glob("*/輸入.md")]; s.assertTrue([x for x in xs if "【場景卡】" in x and "【時空】" in x]); s.assertTrue([x for x in xs if "【待查正文】" in x and "【時空】" in x])
+    def test_53_建立已存在的作品會被拒絕(s):
+        s.tick(5); a = s.st(); s.assertNotEqual(s.run_("new", "P01", str(Path(s.t.name) / "i.txt")).returncode, 0); s.assertEqual(a, s.st())
 
 if __name__ == "__main__": unittest.main()
