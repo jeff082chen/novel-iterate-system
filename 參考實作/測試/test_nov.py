@@ -238,6 +238,11 @@ class T(unittest.TestCase):
         s.assertTrue(any("請改短一點" in u.split("這段期間作者另外要求的事")[1].split("\n\n【")[0] for u in g)); s.assertTrue(any("請多一點雨" in u.split("這段期間作者另外要求的事")[1].split("\n\n【")[0] for u in g))
     def test_82_場景欄帶說明_照樣排進去並拆成各場(s):
         s.tick(80, FAKE_LABEL="1"); x = [i for i in s.st()["深化"] if i["鏡頭"] == "評論" and "〔S001、S002 的開頭〕" in i["目標"]]; s.assertEqual({i["場"] for i in x}, {"S001", "S002"})
+    def test_83_同一章再維護_沒重報的弧線步驟不會消失(s):
+        s.tick(); r = s.bib(); r["維護"] = {}; (s.w / "作品/P01/設定集.yaml").write_text(yaml.safe_dump(r, allow_unicode=True, sort_keys=False)); subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "x"], cwd=s.w, check=True)
+        s.assertIn("✓", (s.w / "作者/審閱/P01-設定集.md").read_text()); s.tick(FAKE_NOARC="1"); s.assertIn("C01", s.bib()["維護"]); s.assertIn("✓", (s.w / "作者/審閱/P01-設定集.md").read_text())
+    def test_84_待決事項編號不重複(s):
+        s.tick(FAKE_DEC="1"); d = [x["編號"] for x in s.st()["決策"]]; s.assertGreater(len(d), 2); s.assertEqual(d, [f"D{i:02d}" for i in range(1, len(d) + 1)])
     def test_76_設定集衝突在鏡頭開看之前就採用_不會當掉(s):
         o = s.tick(8, FAKE_CONFLICT="1", FAKE_DEEP="1", FAKE_BETTER_NEW="1")
         while "巡迴" not in s.st() and not [x for x in s.st().get("深化", []) if x["狀態"] == "採用"]: s.tick(1, FAKE_CONFLICT="1", FAKE_DEEP="1", FAKE_BETTER_NEW="1")

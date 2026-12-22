@@ -133,7 +133,7 @@ class Bible:
             if x["name"] not in by or not good(x): drop.append(x); continue
             e = by[x["name"]]; e["現況"] = [r for r in e["現況"] if r["據"] != x["scene"]] + [{**src(x), "內容": x["state"]}]
         plan = self.y(P + "規劃/全書.yaml"); A = {a["who"]: a for a in plan.get("arcs", [])}
-        for a in A.values(): a["到達"] = [r for r in a.get("到達", []) if self.alive(pid, st, r) and r["據"] not in ids]      # 這一章的重新認定
+        for a in A.values(): a["到達"] = [r for r in a.get("到達", []) if self.alive(pid, st, r)]      # 原句還在就算數，不靠設定員每次重報
         for x in v["arcs"]:
             a = A.get(x["who"]); step = next((s for s in (a or {}).get("steps", []) if self.norm(s) == self.norm(x["step"])), None)
             if not step or not good(x): drop.append(x); continue

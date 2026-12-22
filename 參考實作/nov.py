@@ -547,7 +547,9 @@ class WS(Deep, Bible):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); meta = self.y(P + "作品.yaml")
         base = [("作者的構想", meta["構想原文"]), ("作者規則", self.rules(pid)), ("可參考的偏好", self.prefs(pid)), self.bible(pid, st, full=True)]; todo = st["規劃待辦"]
         cur = self.rd(P + "設定.yaml")
-        dec = lambda ds: st["決策"].extend({"編號": f"D{len(st['決策'])+1+i:02d}", "狀態": "系統暫定", **d} for i, d in enumerate(ds))
+        def dec(ds):
+            top = max([int(x["編號"][1:]) for x in st["決策"]] or [0])      # 先算好再加，編號才不會跳號或重複
+            st["決策"].extend([{"編號": f"D{top+i:02d}", "狀態": "系統暫定", **d} for i, d in enumerate(ds, 1)])
         if what == "定位":
             v, _ = self.call("規劃師", base + [("這次要交的", "書名、類型（genre：一句話寫明題材、讀者群與語言，供尋找同類作品，不得透露本作情節或人名）、前提、時空（setting：年代、地方與每一場都用得到的幾條規則，六百字以內；細節接下來會寫進設定集，這裡不要先寫）、三種差異明顯且都適合本作的敘述聲音（voices）、主要人物、雙向關係、高影響決策。")], SCHEMA["定位"], what)
             meta.setdefault("對標類型", v.pop("genre")); self.wy(P + "作品.yaml", meta); dec(v.pop("decisions")); self.wy(P + "設定.yaml", v)
