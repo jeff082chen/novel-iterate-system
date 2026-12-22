@@ -26,14 +26,16 @@ def gen(s, k=""):
         return e[0]
     if s["type"] == "object": return {x: gen(y, x) for x, y in s["properties"].items()}
     if s["type"] == "array":
+        if k == "answers": return ["I0001"] if "選第二種" in user.split("【作者訊息")[-1] else []
         if k == "remove_scenes" and "刪掉" in user.split("【作者要求")[-1]: return ["S002"]
         if k in ("setting_updates", "new_characters") and "時空" in user.split("【作者要求")[-1]: return [gen(s["items"], k)]
-        if k in ("depends_on", "updates", "character_updates", "setting_updates", "new_characters", "card_updates", "rewrite", "remove_scenes", "move_scenes", "new_scenes", "decisions"): return []
+        if k in ("depends_on", "updates", "character_updates", "setting_updates", "new_characters", "relation_updates", "card_updates", "rewrite", "remove_scenes", "move_scenes", "new_scenes", "decisions"): return []
         if k == "present": return ["甲乙"]
         if k == "scenes" and s["items"]["type"] == "string": return ["S001"]
         n = {"parts": 2, "chapters": 1, "voices": 3, "scenes": int(os.environ.get("FAKE_SCENES", "2"))}.get(k, 1)
         return [gen(s["items"], k) for _ in range(n)]
     if s["type"] == "boolean": return False
+    if k == "needs_author" and "哪一種" in user.split("【作者訊息")[-1]: return "請選一種"
     if k == "scene": return "S001" if os.environ.get("FAKE_DEEP") else "無"
     if k == "chapter": return re.findall(r"只能填：(C\d+)", user)[0]
     if k in ("name", "pov"): return "甲乙"

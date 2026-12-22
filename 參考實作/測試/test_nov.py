@@ -164,6 +164,8 @@ class T(unittest.TestCase):
         s.tick(); s.tick(); g = lambda: subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=s.w, capture_output=True, text=True).stdout; a = g(); s.tick(); s.tick(); s.assertEqual(a, g())
     def test_51_寫手與查核員拿得到時空(s):
         s.tick(12); xs = [p.read_text() for p in (s.w / "系統/執行/呼叫").glob("*/輸入.md")]; s.assertTrue([x for x in xs if "【場景卡】" in x and "【時空】" in x]); s.assertTrue([x for x in xs if "【待查正文】" in x and "【時空】" in x])
+        ws = __import__("importlib").import_module("nov") if sys.path.insert(0, str(NOV.parent)) is None else None; w = ws.WS(s.w); d = w.y("作品/P01/設定.yaml"); d["characters"].append({**d["characters"][0], "name": "丙丁"}); d["relations"] = [{"a": "甲乙", "b": "丙丁", "a_to_b": "欠他錢", "b_to_a": "不知道"}]; w.wy("作品/P01/設定.yaml", d)
+        s.assertIn("欠他錢", w.cast("P01", ["甲乙", "丙丁"])); s.assertNotIn("欠他錢", w.cast("P01", ["甲乙"]))
     def test_53_建立已存在的作品會被拒絕(s):
         s.tick(5); a = s.st(); s.assertNotEqual(s.run_("new", "P01", str(Path(s.t.name) / "i.txt")).returncode, 0); s.assertEqual(a, s.st())
     def test_54_同一鏡頭先看次數最少的單位(s):
@@ -179,5 +181,19 @@ class T(unittest.TestCase):
         ws.trim("P01", st, ["S001", "S002"], "t", v["dull"]); t = st["深化"][-1]; s.assertEqual((t["場"], t["狀態"]), ("S001", "待做")); s.assertIn(q, t["目標"]); s.assertLess(t["篇幅"], ws.size(ws.text("P01", st, "S001"))); n = len(st["深化"]); ws.trim("P01", st, ["S001"], "t", v["dull"]); s.assertEqual(n, len(st["深化"]))
     def test_56_每場考據有自己的輪數上限(s):
         s.tick(400, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); r = s.st()["巡迴"]; s.assertTrue([k for k in r if k.startswith("考據")]); s.assertLessEqual(max(v["次"] - v.get("重置於", 0) for k, v in r.items() if k.startswith("考據")), 3)
+    def test_57_查無的題目下次再問會真的重查_最多兩次(s):
+        s.tick(5); sys.path.insert(0, str(NOV.parent)); import nov; ws = nov.WS(s.w); n = []; none = {"verdict": "查無", "answer": "", "valid_for": "", "sources": [], "method": "", "fails_when": ""}
+        ws.call = lambda *a, sample=0, **k: (n.append(sample), (none, "x"))[1]
+        for _ in range(4): ws.lookup("P01", "某地某年的公車票價", "t")
+        s.assertEqual(n, [0, 1])
+    def test_58_回答待作者的指示後_舊的那則會結案(s):
+        s.tick(); s.run_("say", "結尾要用哪一種比較好"); s.tick(1); g = lambda i: yaml.safe_load((s.w / f"系統/指令/I{i:04d}.yaml").read_text())["狀態"]; s.assertEqual(g(1), "待作者"); s.run_("say", "選第二種"); s.tick(1); s.assertEqual(g(1), "已完成"); s.assertIn("I0002 接手", s.reply(1))
+    def test_59_直接改規則檔與加入對照作品_鏡頭會重新看(s):
+        s.tick(400); a = {k: v["次"] for k, v in s.st()["巡迴"].items()}; f = s.w / "作者/規則/全域.md"; f.write_text(f.read_text() + "- 不要寫下雨\n"); s.tick(400); b = {k: v["次"] for k, v in s.st()["巡迴"].items()}
+        for k in a: s.assertGreater(b[k], a[k], k)
+        d = s.w / "共用/參考作品/原文"; d.mkdir(parents=True, exist_ok=True); (d / "作者提供-新.txt").write_text("他推開門，外面沒有人。" * 200); s.tick(400); c = s.st()["巡迴"]; s.assertGreater(c["對標:C01"]["次"], b.get("對標:C01", 0)); s.assertEqual(c["重讀:全書1"]["次"], b["重讀:全書1"])
+    def test_60_別的步驟成功不會解除停手(s):
+        for _ in range(3): s.tick(FAKE_BAD="1")
+        n = s.calls(); s.run_("say", "暫停深化"); s.tick(1); s.tick(FAKE_BAD="1"); s.assertEqual(n, s.calls())
 
 if __name__ == "__main__": unittest.main()

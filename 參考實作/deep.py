@@ -47,6 +47,7 @@ class Deep:
     def due(self, pid, st, lens, unit, ids, first):
         r = st.setdefault("巡迴", {}).get(f"{lens}:{unit}")
         if not r or r["場數"] < len(ids): return True
+        if lens == "對標" and not first and len(self.benchmarks(st)) > r.get("對照數", 99): return True      # 作者加了新的對照作品
         if first or r["次"] - r.get("重置於", 0) >= self.cfg["每場考據最多輪數" if lens == "考據" else "同一單位最多巡幾次"]: return False      # 一場戲值得查的東西有限；再查下去只是加細節
         changed = sum(st["場"][s].get("採用累計", 0) for s in ids) - r["當時採用"]
         need = self.cfg["全書重讀間隔_採用數"] if LENS[lens][1] == "全書" else 2
@@ -120,7 +121,7 @@ class Deep:
             b = self.benchmarks(st); w = b[n % len(b)]; ours = "\n\n".join(self.text(pid, st, s) for s in ids); k = self.cfg["對標長度_字"]
             cut = lambda t: t[:k].rsplit("\n", 1)[0] if len(t) > k else t
             theirs = cut(self.rd(f"共用/參考作品/原文/{w['檔']}")); side = "乙" if n % 2 else "甲"; m = cut(ours)
-            v = ask([("甲", m if side == "甲" else theirs), ("乙", theirs if side == "甲" else m)], "對標"); v["我方"] = side; v["對照"] = w["title"]
+            v = ask([("甲", m if side == "甲" else theirs), ("乙", theirs if side == "甲" else m)], "對標"); v["我方"] = side; v["對照"] = w["title"]; r["對照數"] = len(b)
             for g in v["gaps"]:
                 s = next((s for s in ids if have(g["other_quote"], self.text(pid, st, s))), None)
                 if g["leader"] != side and s: new.append((s, f"（對標）{g['transferable']}｜目前這裡：「{g['other_quote']}」｜讀者少了什麼：{g['effect']}", kind))
@@ -189,9 +190,8 @@ class Deep:
                 q = self.norm(e if isinstance(e, str) else e["quote"]).strip("「」")[:20]
                 s = next((s for s in ids if len(q) >= 6 and q in self.norm(self.text(pid, st, s))), None)
                 if not s: continue
-                n = next(n for n in range(1, st["場"][s]["版"] + 1) if q in self.norm(self.text(pid, st, s, n)))
-                for x in st.get("深化", []):
-                    if x["場"] == s and x["狀態"] == "採用" and x.get("版") == n: x[tag] = q
+                for x in st.get("深化", []):      # 改之前沒有這句、改之後有，才是它寫進去的
+                    if x["場"] == s and x["狀態"] == "採用" and q in self.norm(self.text(pid, st, s, x["版"])) and q not in self.norm(self.text(pid, st, s, x["原版"])): x[tag] = q
 
     def trim(self, pid, st, ids, grp, dull=()):
         """超長的場，或讀者指名覺得拖的場，各排一項刪減。是否達成由程式量字數。"""
