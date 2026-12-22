@@ -172,5 +172,12 @@ class T(unittest.TestCase):
             if k.startswith("考據"): del st["巡迴"][k]
             else: st["巡迴"][k].update(次=12, 重置於=0)
         st["巡迴"]["考據:S001"] = {"次": 3, "空手": 0, "場數": 1, "當時採用": 0}; t = ws.next_deep("P01", st); s.assertEqual(t[0], "考據規劃"); s.assertNotEqual(t[2].split("、")[0], "S001")
+    def test_55_讀者說拖的段落_追到是哪項改動並排刪減(s):
+        s.tick(200, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); sys.path.insert(0, str(NOV.parent)); import nov; ws = nov.WS(s.w); st = s.st(); sc = st["場"]["S001"]; x = [x for x in st["深化"] if x["場"] == "S001" and x["狀態"] == "採用" and x["版"] == sc["版"]][0]; a = ws.rate(st, x["鏡頭"])
+        for y in st["深化"]: y.pop("拖累", None); y.pop("篇幅", None)
+        a = ws.rate(st, x["鏡頭"]); q = ws.text("P01", st, "S001")[:16]; v = {"dull": [{"quote": q, "note": ""}], "ai_taste": [], "best": []}; ws.blame("P01", st, ["S001", "S002"], v); s.assertTrue(x["拖累"]); s.assertLess(ws.rate(st, x["鏡頭"]), a); s.assertIn("覺得這裡拖", ws.past(st, x["鏡頭"], ["S001"]))
+        ws.trim("P01", st, ["S001", "S002"], "t", v["dull"]); t = st["深化"][-1]; s.assertEqual((t["場"], t["狀態"]), ("S001", "待做")); s.assertIn(q, t["目標"]); s.assertLess(t["篇幅"], ws.size(ws.text("P01", st, "S001"))); n = len(st["深化"]); ws.trim("P01", st, ["S001"], "t", v["dull"]); s.assertEqual(n, len(st["深化"]))
+    def test_56_每場考據有自己的輪數上限(s):
+        s.tick(400, FAKE_DEEP="1", FAKE_BETTER_NEW="1"); r = s.st()["巡迴"]; s.assertTrue([k for k in r if k.startswith("考據")]); s.assertLessEqual(max(v["次"] - v.get("重置於", 0) for k, v in r.items() if k.startswith("考據")), 3)
 
 if __name__ == "__main__": unittest.main()

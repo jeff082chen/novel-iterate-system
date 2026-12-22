@@ -956,11 +956,11 @@ def report(ws):
             for i in (v.get("冷讀") or v).get("issues", []) if "keep_reading" in (v.get("冷讀") or v) else []: c["閱讀" + i["severity"]] += 1
             if "採用" in v: c["改稿採用" if v["採用"] else "改稿未採用"] += 1; t = v.get("票") or [0, 0]; c["兩次評比一致" if t[0] == t[1] else "兩次評比不一致"] += 1; c["改稿遺失保留句"] += len(v.get("未保住的句子", []))
     out += ["", "　".join(f"{k} {n}" for k, n in sorted(c.items())), "", f"現有正文 {words} 字，" + (f"每萬字 {sum(b[1] for b in by.values()) / words * 10000:.2f} USD" if words else "尚無法計算每萬字費用")]
-    out += ["", "| 作品 | 鏡頭 | 試改 | 採用 | 其中勝出 | 巡迴次數 |", "|---|---|---|---|---|---|"]; vs = []
+    out += ["", "| 作品 | 鏡頭 | 試改 | 採用 | 其中勝出 | 事後被指為拖 | 被讀者喜歡 | 巡迴次數 |", "|---|---|---|---|---|---|---|---|"]; vs = []
     for pd in sorted(ws.p("作品").glob("P*")):
         st = ws.y("作品", pd.name, "進度.yaml")
         for l in ("重讀", "評論", "考據", "對標", "風格"):
-            x = [i for i in st.get("深化", []) if i["鏡頭"] == l and i["狀態"] != "待做"]; out.append(f"| {pd.name} | {l} | {len(x)} | {sum(i['狀態'] == '採用' for i in x)} | {sum(bool(i.get('勝出')) and i['狀態'] == '採用' for i in x)} | {sum(r['次'] for k, r in st.get('巡迴', {}).items() if k.startswith(l))} |")
+            x = [i for i in st.get("深化", []) if i["鏡頭"] == l and i["狀態"] != "待做"]; out.append(f"| {pd.name} | {l} | {len(x)} | {sum(i['狀態'] == '採用' for i in x)} | {sum(bool(i.get('勝出')) and i['狀態'] == '採用' for i in x)} | {sum(bool(i.get('拖累')) for i in x)} | {sum(bool(i.get('亮點')) for i in x)} | {sum(r['次'] for k, r in st.get('巡迴', {}).items() if k.startswith(l))} |")
         for f in sorted((pd / "審核/巡迴").glob("對標-*.yaml")): v = yaml.load(f.read_text(), _L); vs.append(f"- {f.stem}　對《{v['對照']}》　{'勝' if v['prefer'] == v['我方'] else '平' if v['prefer'] == '平手' else '負'}")
     out += ["", "對標", *(vs or ["尚無"])]
     ws.wr("系統/執行/週報.md", "\n".join(out) + "\n"); print("\n".join(out))   # 放在不進版本庫的位置，工作輪執行中也能產生
