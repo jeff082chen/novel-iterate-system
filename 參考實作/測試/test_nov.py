@@ -476,7 +476,7 @@ class T(unittest.TestCase):
         """把上次重讀的時間往前撥，模擬過了幾天。"""
         import datetime; f = s.w / "作品/P01/進度.yaml"; st = s.st(); st["巡迴"]["重讀:全書1"].update(時間=(datetime.datetime.now() - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S"), **k); f.write_text(yaml.safe_dump(st, allow_unicode=True))
     def plant(s, **e):
-        b = s.bib(); b["條目"].append({"name": "沒人用的計畫", "kind": "地理", "keys": [], "always": False, "secret": False, "body": "計畫了但沒寫到", "undecided": "", "links": [], "起": {"據": "計畫"}, "現況": [], **e}); (s.w / "作品/P01/設定集.yaml").write_text(yaml.safe_dump(b, allow_unicode=True))
+        b = s.bib(); b["條目"].append({"name": "沒人用的計畫", "kind": "物品", "keys": [], "always": False, "secret": False, "body": "計畫了但沒寫到", "undecided": "", "links": [], "起": {"據": "計畫"}, "現況": [], **e}); (s.w / "作品/P01/設定集.yaml").write_text(yaml.safe_dump(b, allow_unicode=True))
     def test_144_回訪之後設定人物大綱跟著長_也砍_而且整次可以撤回(s):
         s.cfg(未核准篇後可先寫場數=0); s.tick(200); s.plant(); s.old_visit(); a = s.st(); todo = [x for x in a["順序"] if not a["場"][x]["版"]]; s.assertTrue(todo); w = s.ws(); card = w.card("P01", todo[0])["happens"]; facts = len(s.bib()["條目"][0]["現況"]); s.assertTrue(facts)
         out = s.tick(2, FAKE_GROW="1"); s.assertIn("巡迴　P01　重讀", out); s.assertIn("生長　P01", out); b = s.st(); by = {e["name"]: e for e in s.bib()["條目"]}; n = max(x.stem for x in (s.w / "系統/指令").glob("I*.yaml")); ins = yaml.safe_load((s.w / f"系統/指令/{n}.yaml").read_text())
@@ -517,6 +517,10 @@ class T(unittest.TestCase):
         m = w.remember(m, {"known": K("王大明", "李小華"), "story": ""}, "大明走了"); s.assertEqual([(k["見"], k["隔"]) for k in m["認得"]], [(2, 0), (1, 1)])                                         # 只叫後兩個字也算出現
         for _ in range(2): m = w.remember(m, {"known": K("王大明", "李小華"), "story": "李小華呢"}, "沒有人")
         s.assertEqual(nm(m), ["王大明"]); s.assertEqual(m["經過"], "（名字沒記住）呢"); s.assertIn("- 王大明：", w.recall(m)); s.assertIn("剛翻開第一頁", w.recall(None))                             # 只看過一次的，隔兩段以上就忘
+    def test_155_設定集每個世界面向都要有_缺的退回補_沒用到也不砍(s):
+        s.done(); w = s.ws(); import bible; st = s.st(); es = yaml.safe_load((s.w / "作品/P01/設定集.yaml").read_text())["條目"]; s.assertEqual(len(bible.KINDS), 17); s.assertEqual([k for k in bible.WORLD if not any(e["kind"] == k for e in es)], [])
+        fill = [u for _, sy, u in s.packs() if "設定集還缺下面幾個面向" in u]; s.assertEqual(len(fill), 1); s.assertIn("【已有的條目】", fill[0]); tr = w.track("P01", st); s.assertIn("世界的各個面向", tr); s.assertIn("政治 1／", tr)
+        e = next(e for e in es if e["kind"] == "政治" and not e["現況"]); s.assertNotIn(e["name"], tr.split("世界的各個面向")[0]); n = len(es); w.edit_bible("P01", st, [{**{k: e.get(k, "") for k in bible.ENTRY}, "body": ""}], [], keep=True); s.assertEqual(len(yaml.safe_load((s.w / "作品/P01/設定集.yaml").read_text())["條目"]), n)      # 世界面向砍不掉
     def test_125_改書名篇名和開場前的記憶(s):
         s.done(); s.run_("say", "書名和時空換一下，篇名也改，他記得的事也不對"); s.tick(1); st = s.st(); s.assertEqual(st["篇"]["A01"]["名"], "新篇名"); se = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(se["title"], "假的value欄位")
         o = yaml.safe_load((s.w / "作品/P01/角色/起點.yaml").read_text())["items"]; ks = [b["號"] for m in o for b in m["beliefs"]]; s.assertEqual(len(ks), len(set(ks))); s.assertTrue((s.w / "小說/假的value欄位.md").exists()); s.assertIn("新篇名", (s.w / "小說/假的value欄位.md").read_text())

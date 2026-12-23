@@ -54,6 +54,7 @@ def gen(s, k=""):
         if k in ("likes", "like", "need_text", "replaces", "settled"): return []
         if k == "wrong": return [{"no": "S001-帳1", "problem": "正文沒有", "detail": "多寫了", "fix": "對帳後的說法", "known_by": ["丙丁"]}] if os.environ.get("FAKE_AUDIT") and "S001-帳1" in user else []
         if k == "missed" and not os.environ.get("FAKE_AUDIT"): return []
+        if k == "entries" and "設定集還缺下面幾個面向" in user: return [{**gen(s["items"], k), "kind": x, "name": "假的" + x, "keys": ["假的" + x]} for x in user.split("一條都沒有：")[1].split("。")[0].split("、")]
         if k == "entries" and os.environ.get("FAKE_LOSE"): return [{**gen(s["items"], k), "quote": f"正文裡沒有的句子{i}"} for i in range(4)] + [gen(s["items"], k)]
         if k == "answers": return ["I0001"] if "選第二種" in user.split("【作者訊息")[-1] else []
         if k == "remove_scenes" and "刪掉" in user.split("【作者要求")[-1]: return ["S002"]

@@ -7,7 +7,8 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-KINDS = ("地理", "歷史", "文化", "物理", "特殊設定", "組織", "用語", "人物", "物品", "任務", "伏筆")
+KINDS = ("地理", "歷史", "生態", "物理", "特殊設定", "政治", "經濟", "信仰", "文化", "生活", "族群", "組織", "用語", "人物", "物品", "任務", "伏筆")
+WORLD = KINDS[:12]            # 世界的各個面向：每一面都要有底，正文用不到也要有；不會因為沒用到而被砍
 TRACK = ("任務", "伏筆")      # 有始有終的東西：要看得出還開著還是已經了結
 S = lambda **p: {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}
 T, B = {"type": "string"}, {"type": "boolean"}
@@ -23,10 +24,11 @@ BIBLE_SCHEMA = {
     "對帳": S(wrong=L(S(no=T, problem={"type": "string", "enum": ["正文沒有", "與正文相反", "這個人不可能知道"]}, detail=T, fix=T, known_by=L(T))),
             missed=L(S(scene=T, kind={"type": "string", "enum": ["事實", "說法", "認知", "物件", "承諾", "異狀"]}, who=L(T), content=T, known_by=L(T), quote=T, entry=T))),
 }
-BIBLE_CONFIG = {"設定考據題數": 3, "每章加深上限_項": 6, "角色檔上限_字": 4000, "設定集上限_字": 6000, "設定集全文上限_字": 30000}
+BIBLE_CONFIG = {"設定考據題數": 3, "每章加深上限_項": 6, "角色檔上限_字": 4000, "設定集上限_字": 6000, "設定集全文上限_字": 50000}
 ASK = {
     "出題": "設定集要在寫作前先查資料。列出最多 {n} 題，依重要性排序，只問查到之後會改變設定的事：故事所在的真實地方有哪些去處、彼此怎麼走；時代、制度與行業的實際情形；取材的歷史、神話、信仰、科學或類型原本怎麼說。架空的部分改問現實中結構最像的那一個。每題寫成完全不提這部小說與人物也能查的獨立問題，帶上地區與年代，一題只問一件事。沒有值得查的就交空清單。",
-    "建立": "建立設定集。先寫地理，再寫這部作品用得到的歷史、文化、物理、特殊設定、組織、用語，每個主要人物各一條，name 用「已定設定」裡的姓名；最後是開場時就存在、有人在意的物品，有人已經要去做的事（任務），以及打算埋的伏筆（secret 填 true）。undecided 寫這一條還沒決定、寫的人不可以自己定下來的部分，沒有就空。已定設定與已寫出的情節不可牴觸，只能補得更具體。影響全書的選擇列進 decisions，作者已經決定的不要列。",
+    "建立": "建立設定集。它要撐得起一個完整的世界，不是只有故事會碰到的部分：地理、歷史、生態、物理、特殊設定、政治、經濟、信仰、文化、生活、族群、組織，每一面都要想過、各至少一條，正文也許永遠不會寫到的也要有個底。故事會碰到的寫細，碰不到的一兩句就好。和現實相同的面向，寫一條「同某年某地的現實」，再寫本作和它不同的地方；這個世界沒有的東西（例如沒有超自然的規則），也寫一條說明沒有，不要為了湊數編造。地理先寫一條世界全貌：這個世界多大、故事的舞台在其中哪裡、舞台以外還有哪些地方與勢力。接著是用語，每個主要人物各一條，name 用「已定設定」裡的姓名；最後是開場時就存在、有人在意的物品，有人已經要去做的事（任務），以及打算埋的伏筆（secret 填 true）。undecided 寫這一條還沒決定、寫的人不可以自己定下來的部分，沒有就空。已定設定與已寫出的情節不可牴觸，只能補得更具體。影響全書的選擇列進 decisions，作者已經決定的不要列。",
+    "補齊": "設定集還缺下面幾個面向，一條都沒有：{kinds}。只補這幾面，每一面至少一條，寫法與要求同前；和現實相同就寫同哪裡的現實、本作哪裡不同，這個世界沒有的就寫沒有。不要重寫已有的條目，name 不可和已有的重複。decisions 交空清單。",
     "維護": "這一章剛寫完或改過。對照設定集與正文，把正文新寫出來的事記進設定集。scene 填出處的場景編號，quote 逐字抄自那一場。facts 一筆只寫一件事，name 只能填設定集已有的條目；fact 只寫那一句原文看得出來的內容，日期、數量、原因這類正文沒寫出來的，不要從設定集或計畫抄過來。said_by：只有某個人這樣說、敘述沒有證實的，填他的名字，其餘留空。replaces：這件事讓設定集裡哪幾筆不再成立，填那幾筆的編號（F012 這種），沒有就空。closed：任務完成、失敗或放棄，伏筆已經揭曉時填 true，其餘 false。已經記過的不要重複。正文新增而之後可能用到的地方、組織、人物、規矩、有人在意的物品、有人要去做的事（任務）、讀者看得到但還沒有解釋的異狀（伏筆），用 new_entries，body 同樣只寫正文看得出來的。arcs 只填這一章真的走到的步驟，step 逐字抄弧線裡的那一步，actual 寫正文裡實際發生的樣子，和計畫不同就照正文。rest_steps 只在實際寫法讓後面的步驟不再合理時才填，列出還沒走到的步驟整段新內容。conflicts 只列正文違反設定集裡的規則、或正文前後說法不同的地方，entry 填相關條目的名稱。fix 選一種：設定當初寫得太細或沒料到，改了不影響力量的規則、作者要求過的事和別的場景，填改設定，body 寫這個條目改好後的整段基本內容；其餘填改正文，goal 寫正文要改成怎樣，body 留空。沒有就交空清單。",
     "加深": "接下來要寫「即將開寫的場景卡」這一章。先把這幾場真的會用到、而設定集寫得太薄的地方補深，寫的人才有東西可用。more：替已有條目補內容，add 只寫新增的部分，寫具體而能用在場面裡的事（這地方平常誰在、有什麼規矩、出過什麼事；這個人以前遇過什麼、跟誰有過節、手上有什麼本事和毛病），不重複已有的。new_entries：這幾場會用到而還沒有的條目。settled：條目裡「還沒決定」的部分，如果這一章一定要用到，就定下來，decision 寫定案，left 寫定案之後仍然沒決定的部分（沒有就空）；故意留著不說的不要定。scene 填會用到它的場景編號，why 一句。不可和已寫出的事實、作者規則牴觸；不要替人物加上全書計畫裡沒有的重大祕密。全部加起來不超過 {n} 項，沒有需要就交空清單。",
     "對帳": "下面是正文，以及聲稱從正文記下來的紀錄。做兩件事。一、逐筆核對：紀錄裡有正文找不到的具體細節、與正文相反、或寫成某人知道但他不可能知道的，列進 wrong，no 填那筆的編號，detail 寫哪裡不對，fix 寫改成正文支持的完整說法；整筆都站不住就把 fix 留空；帳本的紀錄若是「知道的人」寫錯，fix 照抄原內容，known_by 填改正後的名單，其他情形 known_by 留空。合理的概括與換句話說算有依據，不要列。二、找漏記：正文裡之後寫錯會矛盾、或讀者會等下文的事，紀錄裡完全沒有的，列進 missed，quote 逐字抄 8 到 60 字，known_by 只列在場且看到或聽到的人；和設定集某個條目有關就在 entry 填它的名稱，沒有就空。衣著、餐點、一次性的動作不算漏。沒有就交空清單。",
@@ -74,7 +76,7 @@ class Bible:
         """full：規劃與維護用的全文，含讀者還不知道的事。否則只挑這一場用得到的，其餘列名稱。"""
         if not self.p(self.bp(pid)).exists(): return ("設定集", "")
         es = self.entries(pid, st, sid, own); hid = [f"  ・[{r['據']}] {r['內容'].strip()}" for e in es if e["secret"] and not full for r in e["facts"]]; es = es if full else [e for e in es if not e["secret"]]
-        if full or sid is None: rank = {e["name"]: (0 if e["always"] else 1) for e in es}; cap = self.cfg["設定集全文上限_字"]
+        if full or sid is None: rank = {e["name"]: (0 if e["always"] else 2 if e["kind"] in WORLD and not e["facts"] else 1) for e in es}; cap = self.cfg["設定集全文上限_字"]
         else:
             c = self.card(pid, sid); hay = self.card_text(pid, sid) + self.prev_text(pid, st, sid)[1][-3000:]; cap = self.cfg["設定集上限_字"]
             rank = {e["name"]: 0 if e["always"] or (e["kind"] == "人物" and any(n in e["name"] or e["name"] in n for n in c["present"])) else 1 for e in es if e["always"] or e["kind"] == "人物" and any(n in e["name"] or e["name"] in n for n in c["present"]) or self.hit(e, hay)}
@@ -118,6 +120,11 @@ class Bible:
         v, _ = self.call("設定員", ctx + [("查到的資料（查無的不可當成事實）", mats), ("這次要交的", ASK["建立"])], BIBLE_SCHEMA["設定集"], "設定集")
         out = {}
         for e in v["entries"]: out.setdefault(e["name"], {**e, "起": {"據": "計畫"}, "現況": []})
+        lack = [k for k in WORLD if not any(e["kind"] == k for e in out.values())]
+        if lack:      # 完整不靠模型自律：缺的面向退回去補一次；還缺的，全書追蹤表會一直列著，回訪時補
+            more = self.call("設定員", ctx + [("已有的條目", "\n".join(f"〔{e['kind']}〕{e['name']}：{e['body']}" for e in out.values())), ("這次要交的", ASK["補齊"].format(kinds="、".join(lack)))], BIBLE_SCHEMA["設定集"], "設定集補齊")[0]["entries"]
+            for e in more:
+                if e["kind"] in lack: out.setdefault(e["name"], {**e, "起": {"據": "計畫"}, "現況": []})
         dec(v["decisions"]); self.save_bible(pid, st, {"條目": list(out.values()), "維護": {}})
 
     # ---------- 維護 ----------
@@ -243,7 +250,7 @@ class Bible:
         for u in ups:
             old = next((e for e in b["條目"] if e["name"] == u["name"]), None); new = {**{k: u[k] for k in ENTRY}, "起": {"據": "計畫"}, "現況": []}
             if keep and not u["body"].strip():
-                if old and old["起"]["據"] == "計畫" and not old["現況"]: b["條目"].remove(old); chg.append({"對象": f"設定集 {u['name']}（拿掉：計畫了但沒用到）", "原": self.entry_text({**old, "facts": []}, False), "新": ""})
+                if old and old["起"]["據"] == "計畫" and not old["現況"] and old["kind"] not in WORLD: b["條目"].remove(old); chg.append({"對象": f"設定集 {u['name']}（拿掉：計畫了但沒用到）", "原": self.entry_text({**old, "facts": []}, False), "新": ""})
                 continue
             if keep and old: new = {**old, **{k: u[k] for k in ENTRY}}; chg.append({"對象": f"設定集 {u['name']}", "原": self.entry_text({**old, "facts": []}, False), "新": self.entry_text({**new, "facts": []}, False)}); b["條目"][b["條目"].index(old)] = new; continue
             chg.append({"對象": f"設定集 {u['name']}", "原": self.entry_text({**old, "facts": old["現況"]}, False) if old else "", "新": self.entry_text(new, False) + ("\n（由正文記下的事實已清空，下次維護時照新的正文重記，不是遺漏）" if old and old["現況"] else "")})

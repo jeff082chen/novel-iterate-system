@@ -1,5 +1,6 @@
 """完整回訪：重讀鏡頭每次從頭讀完整部，手上有程式算出的全書追蹤表；讀完之後，設定、人物與大綱跟著正文長（也砍）。"""
 import datetime, hashlib, collections
+from bible import WORLD
 
 h6 = lambda s: hashlib.sha256(s.encode()).hexdigest()[:6]
 S = lambda **p: {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}
@@ -124,9 +125,10 @@ class Revisit:
         for e in es:
             used = [s for s in done if self.hit(e, txt[s])]; nxt = later(lambda t: self.hit(e, t))
             if self.open_(e): a.append(f"- {e['name']}（{e['kind']}{'，讀者還不知道' if e['secret'] else ''}）：" + (f"第一次 {used[0]}，最近 {ago(used[-1])}" if used else "正文還沒寫到") + f"；後面：{nxt}")
-            elif not used and not e["facts"] and e["kind"] != "人物": b.append(f"- {e['name']}（{e['kind']}）：後面：{nxt}")
+            elif not used and not e["facts"] and e["kind"] not in WORLD and e["kind"] != "人物": b.append(f"- {e['name']}（{e['kind']}）：後面：{nxt}")
         if a: out += ["還沒了結的任務與伏筆", *a]
         if b: out += ["", "計畫了、正文還沒用到的設定", *b]
+        if es: out += ["", "世界的各個面向（條數／正文寫到的條數；這些是世界的底，沒用到不必砍，沒有或太薄的要補）", "　".join(f"{k} {len(x := [e for e in es if e['kind'] == k])}／{sum(1 for e in x if e['facts'] or any(self.hit(e, txt[s]) for s in done))}" for k in WORLD)]
         ppl = []
         for c in self.y(f"作品/{pid}/設定.yaml").get("characters", []):
             n = c["name"]; on = [s for s in done if any(n in x or x in n for x in self.card(pid, s)["present"])]; nxt = [s for s in todo if any(n in x or x in n for x in self.card(pid, s)["present"])]
