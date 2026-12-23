@@ -439,15 +439,15 @@ class T(unittest.TestCase):
         w.call = call; w.do_calib("P01", ch); s.assertEqual([r for r, _ in seen], ["規劃師"])      # 沒設目標就不數
         c["happens"] = "很滿的計畫"; w.wy(f"作品/P01/規劃/場景/{b}.yaml", c); f.write_text(yaml.safe_dump({**m, "密度": {"變化": 1, "新資訊": 2, "線": 2}}, allow_unicode=True)); seen.clear(); w.do_calib("P01", ch)
         s.assertEqual([r for r, _ in seen], ["密度員", "規劃師", "密度員"]); s.assertIn("超出：改變局面的事排了 6 件，作者要的大約 2 件", seen[1][1]["每張卡片裝了多少事"]); s.assertEqual(w.card("P01", b)["happens"], "剩兩件事")
-        d = s.st()["決策"][-1]; s.assertEqual(d["內容"], ["移走的事"]); s.assertNotIn("移走的事", d["claim"]); s.assertIn("這一章之後已經沒有場了", seen[1][1]["這次要交的"])
-        # 後面沒有場、收尾裝不下：加場把故事寫完，不讓最後一場停在半路
+        d = s.st()["決策"][-1]; s.assertEqual(d["內容"], ["移走的事"]); s.assertNotIn("移走的事", d["claim"]); s.assertIn("規劃時判斷可以不要", d["claim"]); s.assertIn("要把事情分開，不是刪掉", seen[1][1]["這次要交的"])
+        # 裝不下的事排成新場，不刪：接在指定的場後面，一次有上限，空的不算
         c["happens"] = "很滿的計畫"; w.wy(f"作品/P01/規劃/場景/{b}.yaml", c); st = s.st(); st["已校準章"].remove(ch); w.wy("作品/P01/進度.yaml", st); card = {k: w.card("P01", b)[k] for k in ("chapter", "title", "when", "where", "present", "pov", "happens", "wants", "must_not_reveal", "end_state", "depends_on", "length")}
         def call2(role, parts, *x, **k):
             if role == "密度員": return one(6 if "很滿" in dict(parts)["正文"] else 2), 1
-            return {"updates": [{"scene": b, "field": "happens", "value": "剩兩件事", "reason": "太滿"}], "later": [], "new_scenes": [{**card, "title": "結局", "happens": "把結局寫完"}, {**card, "title": "空的", "happens": " "}, {**card, "title": "二", "happens": "乙"}, {**card, "title": "三", "happens": "丙"}], "note": ""}, 1
-        w.call = call2; n0 = len(st["順序"]); w.do_calib("P01", ch); st = s.st(); new = st["順序"][st["順序"].index(b) + 1:][:2]; s.assertEqual(len(st["順序"]), n0 + 2)      # 一次最多加兩場，空的不算
-        s.assertEqual([(w.card("P01", x)["title"], st["場"][x]["章"], st["場"][x]["狀態"]) for x in new], [("結局", ch, "待寫"), ("二", ch, "待寫")])
-        s.assertEqual(w.card("P01", new[0])["title"], "結局"); s.assertIn("加了 2 場把故事寫完", st["決策"][-1]["claim"])
+            return {"updates": [{"scene": b, "field": "happens", "value": "剩兩件事", "reason": "太滿"}], "later": [], "new_scenes": [{**card, "title": "結局", "happens": "把結局寫完"}, {**card, "title": "空的", "happens": " "}, {**card, "title": "二", "happens": "乙", "after": b}, {**card, "title": "三", "happens": "丙", "after": "不存在"}, {**card, "title": "四", "happens": "丁"}], "note": ""}, 1
+        w.call = call2; n0 = len(st["順序"]); w.do_calib("P01", ch); st = s.st(); new = st["順序"][st["順序"].index(b) + 1:][:3]; s.assertEqual(len(st["順序"]), n0 + 3)
+        s.assertEqual([(w.card("P01", x)["title"], st["場"][x]["章"], st["場"][x]["狀態"]) for x in new], [("結局", ch, "待寫"), ("二", ch, "待寫"), ("三", ch, "待寫")])
+        s.assertEqual(w.card("P01", new[0])["title"], "結局"); s.assertIn("多排了 3 場：〈結局〉、〈二〉、〈三〉", st["決策"][-1]["claim"])
     def test_135_重新下載的工作區照樣能用(s):
         s.tick(12); a = s.w; b = Path(s.t.name) / "clone"; subprocess.run(["git", "clone", "-q", str(a), str(b)], check=True); s.w = b; s.assertFalse((b / "系統/執行").exists())
         s.run_("say", "讀到 S001"); s.tick(3); s.assertTrue(s.st()["場"]); s.run_("doctor"); s.run_("status"); s.run_("new", "P02", str(Path(s.t.name) / "i.txt")); s.w = a
@@ -489,7 +489,7 @@ class T(unittest.TestCase):
         s.cfg(未核准篇後可先寫場數=0); s.tick(200); s.plant(); s.old_visit(); a = s.st(); todo = [x for x in a["順序"] if not a["場"][x]["版"]]; s.assertTrue(todo); w = s.ws(); card = w.card("P01", todo[0])["happens"]; facts = len(s.bib()["條目"][0]["現況"]); s.assertTrue(facts)
         out = s.tick(2, FAKE_GROW="1"); s.assertIn("巡迴　P01　重讀", out); s.assertIn("生長　P01", out); b = s.st(); by = {e["name"]: e for e in s.bib()["條目"]}; n = max(x.stem for x in (s.w / "系統/指令").glob("I*.yaml")); ins = yaml.safe_load((s.w / f"系統/指令/{n}.yaml").read_text())
         s.assertEqual(ins["來源"], "回訪"); r = (s.w / f"作者/回覆/{n}.md").read_text(); s.assertIn(f"撤回 {n}", r); s.assertNotIn("回訪新條目", r); s.assertIn("回訪新條目", next((s.w / "作者/審閱").glob("P01-回訪-*.md")).read_text()); s.assertIn("回訪新條目", by); s.assertNotIn("沒人用的計畫", by); s.assertEqual((by["甲乙"]["body"], len(by["甲乙"]["現況"])), ("回訪補過的內文", facts))      # 正文記下的事實照留
-        s.assertEqual(w.card("P01", todo[0])["happens"], "回訪改過的卡片"); s.assertNotEqual(w.card("P01", "S001")["happens"], "回訪改過的卡片"); s.assertIn("S001", b["順序"]); s.assertEqual(len(b["順序"]), len(a["順序"]) + 2)      # 已寫的場不能刪、卡片不改；新場有上限
+        s.assertEqual(w.card("P01", todo[0])["happens"], "回訪改過的卡片"); s.assertNotEqual(w.card("P01", "S001")["happens"], "回訪改過的卡片"); s.assertIn("S001", b["順序"]); s.assertEqual(len(b["順序"]), len(a["順序"]) + 3)      # 已寫的場不能刪、卡片不改；新場有上限
         d = [x["claim"] for x in b["決策"]]; s.assertTrue(any("回訪建議新增一場" in x for x in d)); s.assertTrue(any("結局改成開放式" in x for x in d)); x = [x for x in b["深化"] if x["目標"].startswith("（回訪）")]; s.assertEqual((x[-1]["場"], x[-1]["狀態"], b["場"]["S001"]["版"]), ("S001", "待做", a["場"]["S001"]["版"]))      # 已寫正文要改：排去比較，不直接動
         arc = yaml.safe_load((s.w / "作品/P01/規劃/全書.yaml").read_text())["arcs"][0]; s.assertEqual(arc["steps"][-1], "回訪新步驟"); s.assertTrue(all(r["步"] in arc["steps"] for r in arc.get("到達", []))); s.assertGreaterEqual(len(arc["steps"]), 1 + len(arc.get("到達", [])))
         s.run_("say", f"撤回 {n}"); s.tick(1); c = s.st(); by = {e["name"]: e for e in s.bib()["條目"]}; s.assertEqual(c["順序"], a["順序"]); s.assertIn("沒人用的計畫", by); s.assertNotIn("回訪新條目", by); s.assertNotEqual(by["甲乙"]["body"], "回訪補過的內文"); s.assertEqual(w.card("P01", todo[0])["happens"], card)
@@ -503,8 +503,9 @@ class T(unittest.TestCase):
     def test_147_追蹤表列出沒用到的設定_沒了結的線_人物出場(s):
         s.done(); s.plant(); s.plant(name="還沒辦的事", kind="任務", keys=["正文第一句"]); w = s.ws(); t = w.track("P01", s.st()); a, b_, c = t.index("還沒了結的任務與伏筆"), t.index("計畫了、正文還沒用到的設定"), t.index("人物出場")
         s.assertIn("還沒辦的事", t[a:b_]); s.assertIn("第一次 S001", t[a:b_]); s.assertIn("沒人用的計畫", t[b_:c]); s.assertIn("後面的卡片沒有提到", t[b_:c]); s.assertIn("甲乙：出場", t[c:]); s.assertIn("人物變化走到哪", t[c:]); s.assertIn("步走了", t[c:])
-    def test_148_全部寫完之後不自己加場_改成問作者(s):
-        s.done(); s.run_("say", "核准 P01 A01 v1"); s.tick(300); a = s.st(); s.assertTrue(all(x["版"] for x in a["場"].values())); s.old_visit(); s.tick(2, FAKE_GROW="1"); b = s.st(); s.assertEqual(b["順序"], a["順序"]); s.assertTrue(any("寫完之後才想加的場" in x["claim"] for x in b["決策"]))
+    def test_148_全部寫完之後故事還缺一場_自己加_不必等作者(s):
+        s.done(); s.run_("say", "核准 P01 A01 v1"); s.tick(300); a = s.st(); s.assertTrue(all(x["版"] for x in a["場"].values())); s.old_visit(); s.tick(2, FAKE_GROW="1"); b = s.st(); new = [x for x in b["順序"] if x not in a["順序"]]; s.assertEqual(len(new), 1)
+        s.assertEqual((b["順序"].index(new[0]), b["場"][new[0]]["狀態"], s.ws().card("P01", new[0])["title"]), (1, "待寫", "寫完之後才想加的場")); s.assertFalse(any("寫完之後才想加的場" in x["claim"] for x in b["決策"]))
     def test_149_寫作途中太久沒從頭讀_換章時先回訪(s):
         s.done(); w = s.ws(); st = s.st(); r = st["巡迴"]["重讀:全書1"]; s.assertIsNone(w.revisit_due("P01", st)); import datetime; old = (datetime.datetime.now() - datetime.timedelta(days=9)).strftime("%Y-%m-%d %H:%M:%S")
         r["時間"] = old; s.assertIsNone(w.revisit_due("P01", st)); r["場數"] -= 1; s.assertEqual(w.revisit_due("P01", st), "全書1"); s.cfg(回訪間隔_天=0); s.assertIsNone(s.ws().revisit_due("P01", st))      # 之後沒有新場景就不必；間隔設零是關掉
@@ -536,6 +537,13 @@ class T(unittest.TestCase):
     def test_157_撤回時規則檔帶編號的行一律拿掉_內容沒變不另送審(s):
         s.done(); s.run_("say", "以後所有作品都不要寫下雨"); s.tick(1); f = s.w / "作者/規則/全域.md"; f.write_text(f.read_text() + "- 中斷時留下的一行（I0001）\n- 作者自己加的\n"); s.run_("say", "撤回 I0001"); s.tick(1); r = f.read_text(); s.assertNotIn("（I0001）", r); s.assertIn("作者自己加的", r)
         w = s.ws(); st = s.st(); a = st["篇"]["A01"]; n = a["送審版"]; s.assertTrue(n); w.do_package("P01", "A01"); s.assertEqual(s.st()["篇"]["A01"]["送審版"], n); s.assertFalse((s.w / f"作者/審閱/P01-A01-v{n+1}").exists())
+    def test_158_讀者卡住太多的已寫場_系統自己拆場_報告數字_可撤回(s):
+        s.tick(200, FAKE_STUCK="1", FAKE_SPLIT="1"); st = s.st(); ins = [yaml.safe_load(f.read_text()) | {"號": f.stem} for f in sorted((s.w / "系統/指令").glob("I*.yaml"))]; mine = [x for x in ins if x.get("來源") == "讀者"]; s.assertTrue(mine)
+        a = next(x for x in mine if x.get("新場")); new = a["新場"][0]; s.assertEqual(st["順序"][:2], ["S001", new]); s.assertEqual(s.ws().card("P01", new)["title"], "拆出來的場"); s.assertEqual(a["場"], ["S001"]); s.assertGreater(st["場"]["S001"]["版"], 1)
+        s.assertEqual(a["狀態"], "已完成"); r = (s.w / f"作者/回覆/{a['號']}.md").read_text(); s.assertIn("不是你的指示", r); s.assertIn("劇情不刪", r); s.assertIn("拆開以後，第一次讀的人每千字卡住", r); s.assertIn(f"撤回 {a['號']}", r)
+        s.assertTrue(all(x in st["拆過"] for x in ["S001", new])); s.assertEqual(len(mine), len(st["順序"]) - 1)      # 每一場最多自動拆一次，拆出來的場不再自動拆
+        d = [d for d in st["決策"] if d.get("讀者")]; s.assertEqual(len(d), 1); s.assertIn("拆過一次", d[0]["claim"]); s.assertFalse(st.get("待拆"))
+        s.run_("say", f"撤回 {a['號']}"); s.tick(3); s.assertNotIn(new, s.st()["順序"])
     def test_125_改書名篇名和開場前的記憶(s):
         s.done(); s.run_("say", "書名和時空換一下，篇名也改，他記得的事也不對"); s.tick(1); st = s.st(); s.assertEqual(st["篇"]["A01"]["名"], "新篇名"); se = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(se["title"], "假的value欄位")
         o = yaml.safe_load((s.w / "作品/P01/角色/起點.yaml").read_text())["items"]; ks = [b["號"] for m in o for b in m["beliefs"]]; s.assertEqual(len(ks), len(set(ks))); s.assertTrue((s.w / "小說/假的value欄位.md").exists()); s.assertIn("新篇名", (s.w / "小說/假的value欄位.md").read_text())

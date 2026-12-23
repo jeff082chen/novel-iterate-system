@@ -89,6 +89,42 @@ class Revisit:
 
     def heavy(self, pid, st): return [s for s in self.done_scenes(st) if (self.load(pid, st, s) or 0) > self.cfg["卡住容許_每千字"] and len(self.stuck_of(self.reading(pid, s))) >= 2]
 
+    def reader_ask(self, pid, st):
+        """系統自己拆過一次還是太重的場：不再自動重排，併成一筆決策列給作者。"""
+        asked = st.setdefault("讀者問過", []); still = [s for s in self.heavy(pid, st) if s in st.get("拆過", []) and s not in asked]; asked += still; allow = self.cfg["卡住容許_每千字"]
+        if not still: return
+        d = next((d for d in st["決策"] if d.get("讀者") and d["狀態"] == "系統暫定"), None)
+        if not d: self.decide(st, [{"claim": "", "讀者": [], "why": f"系統已經自己拆過一次，沒有降到容許值以內，不再自動重排。卡在哪裡寫在 審閱/{pid}-讀者.md（會提到還沒讀到的劇情）", "alternative": "要再改就直接說，例如「把第一場再拆成兩場」；維持原樣就確認這一項", "high_cost": False}]); d = st["決策"][-1]
+        d["讀者"] += still; d["claim"] = "讀者建議：" + "、".join(f"{self.spot(st, s)}（每千字卡住 {self.load(pid, st, s)} 處）" for s in d["讀者"] if s in st["場"]) + f" 拆過一次，對第一次讀的人還是太重，{allow} 處以內才算順"
+
+    def split_due(self, pid, st):
+        """有已寫的場對第一次讀的人太重、還沒處理，而且手上沒有正在改的場：輪到拆場。回傳這一次的序號。"""
+        q = [s for s in st.get("待拆", []) if s in st["場"]]
+        return f"{st.get('拆場次數', 0) + 1:03d}" if q and all(st["場"][s]["狀態"] in ("完成", "待寫") for s in st["順序"]) else None
+
+    def do_split(self, pid, key):
+        """系統自己把太重的場拆開，或把當場用不到的東西往後移。一次處理一章，劇情不刪，可整次撤回。"""
+        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); q = [s for s in st["順序"] if s in st.get("待拆", [])]; ch = st["場"][q[0]]["章"]; allow = self.cfg["卡住容許_每千字"]
+        ids = [s for s in q if st["場"][s]["章"] == ch]; st["待拆"] = [s for s in q if s not in ids]; st["拆場次數"] = int(key)
+        ids = [s for s in ids if s in self.heavy(pid, st)]      # 排隊期間改過、已經不重的不動
+        if not ids: self.wy(P + "進度.yaml", st); return
+        iid = f"I{len(list(self.p('系統/指令').glob('I*.yaml')))+1:04d}"; was = {s: self.load(pid, st, s) for s in ids}
+        raw = "（系統自己做的調整，不是你的指示）" + "、".join(f"{self.spot(st, s)}（每千字卡住 {was[s]} 處）" for s in ids) + f"對第一次讀的人太重，{allow} 處以內才算順。把這幾場各拆成幾場，或把當場用不到的人、名詞和說明移到後面第一次用到的地方，讓每一場只放讀者一次吃得下的份量。劇情不刪：原來發生的每一件事都要留在某一場，篇幅和場數增加沒有關係。"
+        it = {"type": "改規劃或設定", "quote": raw, "goal": raw + "\n\n第一次讀的人卡住的地方：\n" + self.stuck_lines(pid, st, ids), "done_when": f"拆開後每一場，第一次讀的人每千字卡住不超過 {allow} 處；原來的事都還在", "scenes": ids}
+        ins = {"鍵": f"讀者-{key}", "原話": raw, "收到": self.stamp(), "專案": pid, "狀態": "執行中", "場": [], "項目": [it], "來源": "讀者", "步": f"拆場　{pid}　{key}", "拆前": was}
+        old = list(st["順序"]); hit, note = self.replan(pid, st, iid, it, raw); self.side_into(iid, ins); new = [s for s in st["順序"] if s not in old]
+        st.setdefault("拆過", []).extend(ids + new); st.setdefault("讀者提過", []).extend(new); ins.update(場=sorted(set(hit)), 新場=new); self.revive(st); self.wy(P + "進度.yaml", st)
+        if not hit: ins["狀態"] = "已完成"      # 沒有要重寫的場，不必等驗收
+        if not hit and not new: self.reader_ask(pid, st); self.wy(P + "進度.yaml", st); self.reply(iid, ins, "第一次讀的人在這幾場卡住太多，但規劃時找不到拆得開的地方，沒有動。"); return
+        self.reply(iid, ins, "第一次讀的人在" + "、".join(self.spot(st, s) for s in ids) + f"卡住太多，系統把它拆開重排：重寫 {len(hit)} 場，多排 {len(new)} 場。劇情不刪，篇幅會變長。寫完會再讓讀者讀一次，數字寫在這裡。\n\n不要這次的調整，就說「撤回 {iid}」。")
+
+    def split_done(self, pid, st, iid, ins):
+        """拆完重寫好了：報告讀者的數字。還是太重的，下一次逐段讀到時列給作者。"""
+        ids = [s for s in ins["場"] + ins.get("新場", []) if s in st["場"]]; wait = [s for s in ids if st["場"][s]["狀態"] != "完成"]
+        now = {s: self.load(pid, st, s) for s in ids if s not in wait}; ins["狀態"] = "已完成"; ins["拆後"] = now
+        self.reader_ask(pid, st); self.wy(f"作品/{pid}/進度.yaml", st)
+        self.reply(iid, ins, "拆開以後，第一次讀的人每千字卡住：" + "、".join(f"{self.spot(st, s)} {n} 處" for s, n in now.items()) + "（原來：" + "、".join(f"{n} 處" for n in ins.get("拆前", {}).values()) + "）。" + (f"另有 {len(wait)} 場還沒寫到。" if wait else ""))
+
     def reader_now(self, pid, st, sid):
         """給寫手：讀者讀到這一場之前真正留住的東西。"""
         o = self.done_scenes(st); prev = [s for s in self.before(st, sid) if s in o and self.reading(pid, s)]
@@ -103,11 +139,10 @@ class Revisit:
     def do_read(self, pid, sid):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); self.read_scene(pid, st, sid); allow = self.cfg["卡住容許_每千字"]
         told = st.setdefault("讀者提過", []); new = [s for s in self.heavy(pid, st) if s not in told]; told += new
-        if new:      # 太重是計畫排太滿，改文字降不下來：還沒寫的場重新校準，已經寫的列給作者決定要不要拆
+        if new:      # 太重是計畫排太滿，改文字降不下來：還沒寫的場重新校準，已經寫的排隊由系統自己拆
             st["已校準章"] = [c for c in st["已校準章"] if not any(st["場"][s]["章"] == c and st["場"][s]["狀態"] == "待寫" for s in st["順序"])]
-            d = next((d for d in st["決策"] if d.get("讀者") and d["狀態"] == "系統暫定"), None)
-            if not d: self.decide(st, [{"claim": "", "讀者": [], "why": f"一場裡排的事、新登場的人和新名詞太多。這種情形只改文字降不下來，要改這幾場的計畫才有用：拆成幾場，或把當場用不到的移到後面。卡在哪裡寫在 審閱/{pid}-讀者.md（會提到還沒讀到的劇情）", "alternative": "要改就直接說，例如「把第一場拆成三場」；維持原樣就確認這一項", "high_cost": False}]); d = st["決策"][-1]
-            d["讀者"] += new; d["claim"] = "讀者建議：" + "、".join(f"{self.spot(st, s)}（每千字卡住 {self.load(pid, st, s)} 處）" for s in d["讀者"]) + f" 對第一次讀的人太重，{allow} 處以內才算順"
+        q = st.setdefault("待拆", []); q += [s for s in self.heavy(pid, st) if s not in q and s not in st.get("拆過", [])]      # 已經寫好的：排隊由系統拆。每一場只自動拆一次
+        self.reader_ask(pid, st)
         o = ["# 第一次讀的人會在哪裡卡住", "", f"由一個看不到前文、記性普通的讀者，從第一場一段一段讀下來的紀錄。每千字卡住 {allow} 處以內算順。會引用還沒讀到的正文。", ""]
         for s in self.done_scenes(st):
             r = self.reading(pid, s)
