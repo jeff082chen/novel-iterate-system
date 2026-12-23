@@ -34,6 +34,7 @@ def gen(s, k=""):
     if s["type"] == "object": return {x: gen(y, x) for x, y in s["properties"].items()}
     if s["type"] == "array":
         grow = os.environ.get("FAKE_GROW", "") if "【回訪結論】" in user else ""; nxt = re.findall(r"(S\d+)（(C\d+)[^）]*待寫）", user)
+        if k == "stuck": return [gen(s["items"], k) for _ in range(3)] if os.environ.get("FAKE_STUCK") else []
         if k == "plan": return [gen(s["items"], k)] if os.environ.get("FAKE_GROW") else []
         if grow and k == "bible_updates": return [{**gen(s["items"], k), "name": n, "body": b} for n, b in (("回訪新條目", "回訪長出來的設定"), ("沒人用的計畫", ""), ("甲乙", "回訪補過的內文"))]
         if grow and k == "card_updates": return [{"scene": x, "field": "happens", "value": "回訪改過的卡片"} for x in [(nxt or [("S001", "")])[0][0], "S001"]]

@@ -42,7 +42,7 @@ dump = lambda o: yaml.dump(o, Dumper=_D, allow_unicode=True, sort_keys=False, wi
 DEFAULT_CONFIG = {
     "月上限_USD": 30.0, "輸入單價_每百萬": 8.0, "輸出單價_每百萬": 20.0, "單次輸出上限_tokens": 16000,
     "呼叫逾時_秒": 900, "同一問題改稿輪數": 2, "未核准篇後可先寫場數": 3, "平行數": 4,
-    "每篇考據上限": 4, "前文原文上限_字": 15000, "帳本上限_字": 6000, "模型": {"預設": ""}, "推理強度": {"預設": "medium", "研究員": "low"},
+    "每篇考據上限": 4, "前文原文上限_字": 15000, "帳本上限_字": 6000, "模型": {"預設": ""}, "推理強度": {"預設": "medium", "研究員": "low", "逐段讀者": "low"},
     "自動推送": False, **DEEP_CONFIG, **BIBLE_CONFIG,
 }
 
@@ -497,7 +497,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         bib = lambda: self.bible(pid, st, sid); mind = lambda: self.minds(pid, st, sid, c["present"])
         if role == "寫手":
             return [W, bib(), ("在場人物", self.cast(pid, c["present"])), voice, ("可參考的偏好（不是命令）", self.prefs(pid)),
-                    ("更早的情節摘要", summ), fx, mind(), *self.extra("寫手", pid, st, sid), ("前文", prev or "（這是全書第一場）"), R, self.density_block(pid, st, sid), ("場景卡", self.card_text(pid, sid))]
+                    ("更早的情節摘要", summ), fx, mind(), *self.extra("寫手", pid, st, sid), ("前文", prev or "（這是全書第一場）"), R, self.density_block(pid, st, sid), self.reader_now(pid, st, sid), ("場景卡", self.card_text(pid, sid))]
         if role == "冷讀者":
             return [("前文的最後一段", prev[-3000:]), ("這一場", k["text"])]
         if role == "查核員":
@@ -549,6 +549,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         if self.no_minds(pid) and "角色起點" not in st["規劃待辦"]: return ("規劃", pid, "角色起點")
         if n := self.unnoted(pid, st): return ("附加紀錄", pid, *n)
         if s_ := self.mind_due(pid, st): return ("角色", pid, s_)
+        if s_ := self.read_due(pid, st): return ("逐段", pid, s_)      # 寫下一場之前先讓逐段讀者讀過：規劃師和寫手才知道讀者留住了什麼
         if ch := self.upkeep_due(pid, st): return ("設定維護", pid, ch)
         if ch := self.audit_due(pid, st): return ("對帳", pid, ch)
         if s_ := self.rule_due(st): return ("規則驗證", pid, s_)
@@ -622,7 +623,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
             try:
                 with self.step("　".join(map(str, t[:1] + tuple(x[0] if isinstance(x, tuple) else str(x) for x in t[1:])))):
                     getattr(self, "do_" + {"指令": "instr", "規劃": "plan", "校準": "calib", "寫": "write", "檢": "review", "改": "revise", "複核": "recheck",
-                                           "入帳": "record", "送審": "package", "驗收": "accept", "考據": "research", "巡迴": "lens", "生長": "grow", "考據規劃": "planresearch", "深化": "deep", "深化考據": "deepresearch", "漂移": "drift", "找對標": "findbench", "附加紀錄": "note", "設定維護": "upkeep", "對帳": "audit", "設定加深": "deepen", "角色": "mind", "密度": "density", "試寫": "trial", "規則驗證": "rule"}[t[0]])(*t[1:])
+                                           "入帳": "record", "送審": "package", "驗收": "accept", "考據": "research", "巡迴": "lens", "生長": "grow", "逐段": "read", "考據規劃": "planresearch", "深化": "deep", "深化考據": "deepresearch", "漂移": "drift", "找對標": "findbench", "附加紀錄": "note", "設定維護": "upkeep", "對帳": "audit", "設定加深": "deepen", "角色": "mind", "密度": "density", "試寫": "trial", "規則驗證": "rule"}[t[0]])(*t[1:])
                 if bad.get("步") == str(t): f.unlink(missing_ok=True)      # 別的步驟成功，不代表這一步好了
             except Stop as e:
                 why = str(e); self.log("停止：" + why)
@@ -678,7 +679,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         elif what.startswith("場景:"):
             aid = what[3:]; ch = {k: c["名"] for k, c in st["章"].items() if c["篇"] == aid}
             done = "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in st["順序"])
-            v, _ = self.call("規劃師", base + [("已定設定", cur), ("全書規劃", self.rd(P + "規劃/全書.yaml")), ("前面各篇的場景卡", done), self.density_block(pid, st), ("這次要交的",
+            v, _ = self.call("規劃師", base + [("已定設定", cur), ("全書規劃", self.rd(P + "規劃/全書.yaml")), ("前面各篇的場景卡", done), self.density_block(pid, st), self.reader_block(pid, st), ("這次要交的",
                 f"第 {aid} 篇〈{st['篇'][aid]['名']}〉每一章的場景卡，依閱讀順序。chapter 欄只能填：{'、'.join(f'{k}（{n}）' for k, n in ch.items())} 的編號。"
                 "length 用阿拉伯數字寫這一場的字數，例如 2000-2500，不加逗號。happens 用三到六句寫實際發生的事，相鄰幾場的起因、走法和收法不要一樣，不必每一場都有人出錯、誤會或瞞著什麼；wants 只寫對這一場有影響的人，其他在場的人不用寫；must_not_reveal 沒有就空；end_state 寫可觀察的狀態；present 只填人名；depends_on 只填真的要對得上的前面場景：已有編號的用 S001 這種編號，這一批裡的用「章編號-該章第幾場」，例如 C01-02；沒有就空。")], SCHEMA["場景"], what)
             dec(v["decisions"])
@@ -775,7 +776,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         for n in range(2):      # 疏密第一次沒有調到位，再調一次
             load, off = self.plan_load(pid, st, todo)
             if n and not off: break
-            v, _ = self.call("規劃師", [("作者規則", self.rules(pid)), self.bible(pid, st, full=True), ("人物", self.cast(pid)), self.arcs(pid, st), self.minds(pid, st, first, cap=8000), self.density_block(pid, st), ("已寫出的情節", done), ("帳本", self.facts(pid, st, first, everyone)), *self.extra("規劃師", pid, st),
+            v, _ = self.call("規劃師", [("作者規則", self.rules(pid)), self.bible(pid, st, full=True), ("人物", self.cast(pid)), self.arcs(pid, st), self.minds(pid, st, first, cap=8000), self.density_block(pid, st), self.reader_block(pid, st), ("已寫出的情節", done), ("帳本", self.facts(pid, st, first, everyone)), *self.extra("規劃師", pid, st),
                 ("即將開寫的場景卡", "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in todo)), ("每張卡片裝了多少事", load),
                 ("這次要交的", "比對實際寫出的內容、設定集與即將開寫的場景卡。只有在卡片和已寫內容或設定集牴觸、或已寫內容讓某個安排不再合理時才更新，地點與移動時間、人物弧線走到哪裡、每個人知道什麼與相信什麼（角色檔）也要對得上；不需要改就交空清單。present 用頓號分隔。\n「每張卡片裝了多少事」標「超出」的場一定要重寫 happens：留下對這一場最重要的幾件，件數照作者要的，拿掉的事不要換個說法塞回去，空出來的篇幅寫反應、閒聊和手上正在做的事。標「不足」的，先把 length 縮短到裝得下這些事就好，仍不夠再加進從既有的人物、線與設定長出來的事，不要另開新的大事件，也不要為了件數把一件事拆成幾件。拿掉的事，這一章後面有場裝得下就移過去，其餘列進 later，一件一句；完全不需要了就不列。")], SCHEMA["章前校準"], ch, sample=n)
             for u in v["updates"]:
@@ -1140,7 +1141,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         """sys：不是作者的要求，是回訪之後系統自己的調整（填那次回訪的組名）。能動的範圍比較小，見 GROW。"""
         P = f"作品/{pid}/"; ins_new, gone_ = [], []
         written = "\n\n".join(f"{s}\n{self.text(pid, st, s)}" for s in st["順序"] if st["場"][s]["版"]); written = written[-60000:] if sys else written[:60000]
-        v, _ = self.call("規劃師", [("設定", self.rd(P + "設定.yaml")), self.bible(pid, st, full=True), self.arcs(pid, st), ("開場前就在各人心裡的東西", self.rd(self.mp(pid, "起點"))), self.minds(pid, st, cap=8000), self.density_block(pid, st), ("這幾場裝了什麼", self.crowd(pid, st, it["scenes"])), ("全部場景卡", "\n\n".join(f"{s}（{st['場'][s]['章']}〈{st['章'][st['場'][s]['章']]['名']}〉，{st['場'][s]['狀態']}）\n{self.card_text(pid, s)}" for s in st["順序"])),
+        v, _ = self.call("規劃師", [("設定", self.rd(P + "設定.yaml")), self.bible(pid, st, full=True), self.arcs(pid, st), self.reader_block(pid, st), ("開場前就在各人心裡的東西", self.rd(self.mp(pid, "起點"))), self.minds(pid, st, cap=8000), self.density_block(pid, st), ("這幾場裝了什麼", self.crowd(pid, st, it["scenes"])), ("全部場景卡", "\n\n".join(f"{s}（{st['場'][s]['章']}〈{st['章'][st['場'][s]['章']]['名']}〉，{st['場'][s]['狀態']}）\n{self.card_text(pid, s)}" for s in st["順序"])),
             ("已寫正文", written), ("作者規則", self.rules(pid)), *([("全書追蹤表", self.track(pid, st)), ("作者確認過的決定", "\n".join(f"{d['編號']} {d['claim']}" for d in st["決策"] if d["狀態"] == "作者確認")), ("這次要交的", GROW), ("回訪結論", it["goal"])] if sys else [("這次要交的", REPLAN_ASK),
             ("作者要求", f"原話：{raw}\n要達成：{it['goal']}\n完成條件：{it['done_when']}")])], S(**SCHEMA["改規劃"]["properties"], decisions=SCHEMA["場景"]["properties"]["decisions"]) if sys else SCHEMA["改規劃"], iid)
         if sys:      # 系統自己的調整：只動還沒寫的規劃與資料；已寫的正文要改，排成深化去比較；多出來的新場與影響全書的事交給作者

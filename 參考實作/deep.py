@@ -2,6 +2,7 @@
 import re, html, collections, subprocess, statistics
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
+from revisit import READ_CONFIG
 
 S = lambda **p: {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}
 T = {"type": "string"}
@@ -22,7 +23,7 @@ DEEP_SCHEMA = {
 # 鏡頭：角色、範圍、採用門檻。順序就是第一輪的順序：先動結構，再加材料，最後才統一風格
 LENS = {"重讀": ("重讀編輯", "全書", "結構"), "評論": ("評論者", "篇", "觀感"), "考據": ("考據師", "場", "材料"),
         "對標": ("對標讀者", "章", "觀感"), "風格": ("風格校閱", "全書", "結構")}
-DEEP_CONFIG = {"連續空手幾次就收斂": 2, "同一單位最多巡幾次": 12, "累積幾項採用就出新版": 6, "幾次採用後檢查漂移": 4, "全書重讀間隔_採用數": 3, "重讀視窗_字": 120000, "回訪間隔_天": 7, "回訪新增場上限": 2,
+DEEP_CONFIG = {"連續空手幾次就收斂": 2, "同一單位最多巡幾次": 12, "累積幾項採用就出新版": 6, "幾次採用後檢查漂移": 4, "全書重讀間隔_採用數": 3, "重讀視窗_字": 120000, "回訪間隔_天": 7, "回訪新增場上限": 2, **READ_CONFIG,
                "每場每輪考據題數": 2, "研究員單次上限_USD": 0.6, "對標作品數": 4, "找對標上限_USD": 2.0, "對標長度_字": 2500, "深化每日上限_USD": 0, "篇幅容許倍數": 1.3, "每場考據最多輪數": 3, "考據增幅上限": 0.08}
 
 
@@ -111,7 +112,7 @@ class Deep:
             loose = "\n".join(f"[{s}] {e['content']}" for s in ids for e in self.y(P + f"帳本/{s}.yaml").get("entries", []) if e["kind"] in ("承諾", "異狀"))
             table = self.track(pid, st); self.wr(P + "追蹤.md", "# 全書追蹤表\n\n每次回訪前由程式重算，會提到還沒寫到的事。\n\n" + table + "\n")
             rest = "\n".join(f"{s}：{self.y(P + f'帳本/{s}.yaml').get('summary', '')}" for s in self.done_scenes(st) if s not in ids)      # 書比一個視窗長：其餘各場給摘要，仍然追得到整部
-            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st, full=True), self.arcs(pid, st), ("全書追蹤表", table), self.minds(pid, st, cap=8000), past, ("不在這次原文裡的場（摘要）", rest), ("到目前為止的正文", full)], "重讀")
+            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st, full=True), self.arcs(pid, st), ("全書追蹤表", table), ("第一次讀的人卡住的地方", self.stuck_lines(pid, st, ids)), self.minds(pid, st, cap=8000), past, ("不在這次原文裡的場（摘要）", rest), ("到目前為止的正文", full)], "重讀")
             plan = [x for x in v["plan"] if x["what"].strip()]
             if plan: k = sum(1 for f in self.p("系統/指令").glob("I*.yaml") if self.y("系統/指令", f.name).get("來源") == "回訪") + 1; st["待生長"] = {"號": f"{k:03d}", "組": f"{lens}{unit}#{n+1}", "plan": plan}
             for s in ids: st["場"][s]["對照"] = self.seen_key(pid, st, s)      # 這次讀過，算對照過目前的設定與前文

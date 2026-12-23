@@ -501,6 +501,22 @@ class T(unittest.TestCase):
         s.done(); w = s.ws(); st = s.st(); r = st["巡迴"]["重讀:全書1"]; s.assertIsNone(w.revisit_due("P01", st)); import datetime; old = (datetime.datetime.now() - datetime.timedelta(days=9)).strftime("%Y-%m-%d %H:%M:%S")
         r["時間"] = old; s.assertIsNone(w.revisit_due("P01", st)); r["場數"] -= 1; s.assertEqual(w.revisit_due("P01", st), "全書1"); s.cfg(回訪間隔_天=0); s.assertIsNone(s.ws().revisit_due("P01", st))      # 之後沒有新場景就不必；間隔設零是關掉
         s.cfg(回訪間隔_天=7); w = s.ws(); st["巡迴"] = {}; s.assertIsNone(w.revisit_due("P01", st)); st["場"]["S001"]["版史"][0]["時"] = old; s.assertEqual(w.revisit_due("P01", st), "全書1")      # 從沒讀過：從第一場動筆那天算起
+    def test_150_逐段讀者只看得到自己的記憶和下一段_接著前一場讀(s):
+        s.done(); st = s.st(); ok = [x for x in st["順序"] if st["場"][x]["狀態"] == "完成"]; rd = lambda x: yaml.safe_load((s.w / f"作品/P01/讀者/{x}.yaml").read_text()); s.assertTrue(all(rd(x)["依據版本"] == st["場"][x]["版"] for x in ok))
+        ins = [u for _, sy, u in s.packs() if sy.startswith("你是第一次讀這部小說的普通讀者")]; s.assertTrue(ins); s.assertTrue(all(set(re.findall(r"【(.+?)】", u)) == {"我記得的", "下一段", "這次要交的"} for u in ins)); s.assertIsNone(rd(ok[0])["前"]); s.assertTrue(any("剛翻開第一頁" in u for u in ins)); s.assertEqual(rd(ok[1])["前"], rd(ok[0])["後"])
+        s.assertFalse([x for x in st.get("深化", []) if x["類"] == "負荷"]); n = s.calls(); s.tick(3); s.assertEqual(n, s.calls()); s.assertIn("第一次讀的人會在哪裡卡住", (s.w / "作者/審閱/P01-讀者.md").read_text())
+    def test_151_太重的場_還沒寫的重新校準_已寫的列給作者決定(s):
+        s.tick(200, FAKE_STUCK="1"); st = s.st(); s.assertFalse([x for x in st["深化"] if x["類"] == "負荷"]); d = [d for d in st["決策"] if d.get("讀者")]; s.assertEqual(len(d), 1); s.assertTrue(d[0]["claim"].startswith("讀者建議：") and "每千字卡住" in d[0]["claim"]); s.assertFalse(d[0]["high_cost"])
+        s.assertEqual(sorted(d[0]["讀者"]), sorted(st["讀者提過"])); ps = s.packs(); cal = [u for _, sy, u in ps if "【即將開寫的場景卡】" in u]; s.assertTrue(any("【第一次讀的人】\n每千字卡住幾處（2.0 以內算順）：S001 " in u for u in cal)); s.assertGreater(len(cal), len(st["章"]))      # 讀到太重的場，還沒寫的章要再校準一次
+        wr = [u for _, sy, u in ps if "【場景卡】" in u and "【第一次讀的人現在記得的】" in u]; s.assertTrue(wr); s.assertIn("每千字", (s.w / "作者/審閱/P01-讀者.md").read_text()); lens = [u for _, sy, u in ps if sy.startswith("你是從頭重讀整部稿子的編輯")]; s.assertTrue(any("【第一次讀的人卡住的地方】" in u for u in lens))
+    def test_152_前面的場改了_後面的場不連帶重讀(s):
+        s.done(); w = s.ws(); st = s.st(); s.assertIsNone(w.read_due("P01", st)); st["場"]["S001"]["版"] += 1; s.assertEqual(w.read_due("P01", st), "S001"); st["場"]["S001"]["版"] -= 1; st["場"]["S002"]["版"] += 1; s.assertEqual(w.read_due("P01", st), "S002"); s.assertEqual(len(w.segs("甲" * 400 + "\n" + "乙" * 400 + "\n" + "丙" * 100)), 2)
+    def test_153_讀者的記性由程式執行(s):
+        w = s.ws(); K = lambda *n: [{"name": x, "what": "印象" * 20} for x in n]; nm = lambda m: [k["名"] for k in m["認得"]]
+        m = w.remember(None, {"known": K("王大明", "李小華", "陳阿土", "沒出現"), "story": "王大明和陳阿土在吵架"}, "王大明、李小華、陳阿土都來了"); s.assertEqual(nm(m), ["王大明", "李小華"]); s.assertEqual(m["經過"], "王大明和（名字沒記住）在吵架"); s.assertEqual(len(m["認得"][0]["是"]), 30)      # 一段只留兩個新的；沒留住的從經過裡塗掉
+        m = w.remember(m, {"known": K("王大明", "李小華"), "story": ""}, "大明走了"); s.assertEqual([(k["見"], k["隔"]) for k in m["認得"]], [(2, 0), (1, 1)])                                         # 只叫後兩個字也算出現
+        for _ in range(2): m = w.remember(m, {"known": K("王大明", "李小華"), "story": "李小華呢"}, "沒有人")
+        s.assertEqual(nm(m), ["王大明"]); s.assertEqual(m["經過"], "（名字沒記住）呢"); s.assertIn("- 王大明：", w.recall(m)); s.assertIn("剛翻開第一頁", w.recall(None))                             # 只看過一次的，隔兩段以上就忘
     def test_125_改書名篇名和開場前的記憶(s):
         s.done(); s.run_("say", "書名和時空換一下，篇名也改，他記得的事也不對"); s.tick(1); st = s.st(); s.assertEqual(st["篇"]["A01"]["名"], "新篇名"); se = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(se["title"], "假的value欄位")
         o = yaml.safe_load((s.w / "作品/P01/角色/起點.yaml").read_text())["items"]; ks = [b["號"] for m in o for b in m["beliefs"]]; s.assertEqual(len(ks), len(set(ks))); s.assertTrue((s.w / "小說/假的value欄位.md").exists()); s.assertIn("新篇名", (s.w / "小說/假的value欄位.md").read_text())
