@@ -5,8 +5,9 @@ from bible import WORLD
 h6 = lambda s: hashlib.sha256(s.encode()).hexdigest()[:6]
 S = lambda **p: {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}
 T = {"type": "string"}
-READ_SCHEMA = {"逐段": S(stuck={"type": "array", "items": S(kind={"type": "string", "enum": ["不知道這是誰", "不知道這是什麼", "看不懂發生什麼事", "不懂為什麼", "太多要記"]}, quote=T, say=T)}, known={"type": "array", "items": S(name=T, what=T)}, story=T, pull={"type": "string", "enum": ["想", "普通", "想放下"]})}
-READ_CONFIG = {"逐段_字": 700, "讀者記憶_字": 250, "每段記得住_個": 2, "記得多久_段": 2, "卡住容許_每千字": 2.0}
+READ_SCHEMA = {"逐段": S(stuck={"type": "array", "items": S(kind={"type": "string", "enum": ["不知道這是誰", "不知道這是什麼", "看不懂發生什麼事", "不懂為什麼", "太多要記"]}, quote=T, word=T, say=T)}, known={"type": "array", "items": S(name=T, what=T)}, story=T, pull={"type": "string", "enum": ["想", "普通", "想放下"]})}
+READ_CONFIG = {"逐段_字": 700, "讀者記憶_字": 250, "讀者近文_字": 1400, "每段記得住_個": 2, "記得多久_段": 2, "卡住容許_每千字": 2.0}
+READER = 2      # 讀者的量法換過就加一：舊量法留下的紀錄不能跟新的比，全部重讀
 BLANK = "（剛翻開第一頁，什麼都還不知道。）"
 
 
@@ -41,7 +42,9 @@ class Revisit:
     def reading(self, pid, sid): return self.y(f"作品/{pid}/讀者/{sid}.yaml") or {}
 
     @staticmethod
-    def stuck_of(r): return [x for g in r.get("段", []) for x in g["卡"]]
+    def stuck_of(r, own=False):
+        """own：只算這一場自己造成的。「前」是卡住的那個詞在前面的場寫過，讀者只是不記得；那靠拆場解決不了，不算進這一場的負荷。"""
+        return [x for g in r.get("段", []) for x in g["卡"] if not (own and x.get("前"))]
 
     @staticmethod
     def recall(m):
@@ -61,33 +64,39 @@ class Revisit:
             if len(n) >= 2: story = story.replace(n, "（名字沒記住）")
         return {"認得": keep, "經過": story}
 
-    def read_text(self, text, mem=None, tag="", sample=0):
-        """從 mem 這份記憶接著讀一份文字：每段一次呼叫，看不到更早的原文。回傳各段的紀錄與讀完時的記憶。"""
-        c = self.cfg; out = []; ask = f"照實回報這一段卡住的地方。known 裡這一段新出現的最多留得住 {c['每段記得住_個']} 個；story 最多 {c['讀者記憶_字']} 字。"
+    def near(self, t):
+        """剛讀過的原文：最近幾分鐘讀的記得清楚，更早的只剩「我記得的」。從段落開頭起算。"""
+        n = self.cfg["讀者近文_字"]; cut = len(t) > n; t = t[-n:] if n else ""
+        return (t[t.find("\n") + 1:] if cut and "\n" in t[:-1] else t).strip() or "（沒有，這是第一頁。）"
+
+    def read_text(self, text, mem=None, tag="", sample=0, before=""):
+        """從 mem 這份記憶接著讀一份文字：每段一次呼叫，看得到剛讀過的一小段原文（before 是這份文字之前的原文），更早的只有記憶。回傳各段的紀錄與讀完時的記憶。"""
+        c = self.cfg; out = []; old = before; ask = f"照實回報這一段卡住的地方。known 裡這一段新出現的最多留得住 {c['每段記得住_個']} 個；story 最多 {c['讀者記憶_字']} 字。"
         for i, seg in enumerate(self.segs(text)):
-            v, _ = self.call("逐段讀者", [("我記得的", self.recall(mem)), ("下一段", seg), ("這次要交的", ask)], READ_SCHEMA["逐段"], f"{tag} 第{i+1}段", sample)
-            out.append({"起": seg.strip()[:12], "卡": [x for x in v["stuck"] if len(self.norm(x["quote"])) >= 3 and self.norm(x["quote"]) in self.norm(seg)], "想讀": v["pull"]}); mem = self.remember(mem, v, seg)
+            v, _ = self.call("逐段讀者", [("我記得的", self.recall(mem)), ("剛讀過的", self.near(before)), ("下一段", seg), ("這次要交的", ask)], READ_SCHEMA["逐段"], f"{tag} 第{i+1}段", sample); before += seg
+            out.append({"起": seg.strip()[:12], "卡": [{**x, **({"前": True} if len(x["word"].strip()) >= 2 and x["word"].strip() in old else {})} for x in v["stuck"] if len(self.norm(x["quote"])) >= 3 and self.norm(x["quote"]) in self.norm(seg)], "想讀": v["pull"]}); mem = self.remember(mem, v, seg)
         return out, mem
 
     def read_scene(self, pid, st, sid, text=None):
         """讀一場：接著前一場讀完時的記憶。text 給了就讀那份文字（驗收改稿用），不存檔。"""
         o = self.done_scenes(st); prev = o[o.index(sid) - 1] if sid in o and o.index(sid) else None; first = self.reading(pid, prev).get("後") if prev else None
-        out, mem = self.read_text(text or self.text(pid, st, sid), first, sid); r = {"依據版本": st["場"][sid]["版"], "前": first, "後": mem, "段": out}
+        before = "".join(self.text(pid, st, s) + "\n" for s in o[:o.index(sid)]) if sid in o else ""
+        out, mem = self.read_text(text or self.text(pid, st, sid), first, sid, before=before); r = {"依據版本": st["場"][sid]["版"], "量法": READER, "前": first, "後": mem, "段": out}
         if text is None: self.wy(f"作品/{pid}/讀者/{sid}.yaml", r)
         return r
 
     def read_due(self, pid, st):
-        """還沒讀過、或讀過之後正文又換了版本的場。只看自己的版本：前面的場改了不連帶重讀，否則改一句話要重讀整本。"""
-        return next((s for s in self.done_scenes(st) if self.reading(pid, s).get("依據版本") != st["場"][s]["版"] and not st["場"][s].get("待重驗")), None)
+        """還沒讀過、讀過之後正文又換了版本、或是用舊量法讀的場。只看自己的版本：前面的場改了不連帶重讀，否則改一句話要重讀整本。"""
+        return next((s for s in self.done_scenes(st) if (self.reading(pid, s).get("依據版本"), self.reading(pid, s).get("量法")) != (st["場"][s]["版"], READER) and not st["場"][s].get("待重驗")), None)
 
     def stuck_lines(self, pid, st, ids):
-        return "\n".join(f"{s}：" + "；".join(f"〔{x['kind']}〕「{x['quote']}」{x['say']}" for x in k) for s in ids if (k := self.stuck_of(self.reading(pid, s))))
+        return "\n".join(f"{s}：" + "；".join(f"〔{x['kind']}〕「{x['quote']}」{x['say']}" for x in k) for s in ids if (k := self.stuck_of(self.reading(pid, s), True)))
 
     def load(self, pid, st, sid):
         """這一場每千字卡住幾處；還沒讀過是 None。"""
-        r = self.reading(pid, sid); return round(len(self.stuck_of(r)) * 1000 / max(1, self.size(self.text(pid, st, sid))), 1) if r else None
+        r = self.reading(pid, sid); return round(len(self.stuck_of(r, True)) * 1000 / max(1, self.size(self.text(pid, st, sid))), 1) if r else None
 
-    def heavy(self, pid, st): return [s for s in self.done_scenes(st) if (self.load(pid, st, s) or 0) > self.cfg["卡住容許_每千字"] and len(self.stuck_of(self.reading(pid, s))) >= 2]
+    def heavy(self, pid, st): return [s for s in self.done_scenes(st) if (self.load(pid, st, s) or 0) > self.cfg["卡住容許_每千字"] and len(self.stuck_of(self.reading(pid, s), True)) >= 2]
 
     def reader_ask(self, pid, st):
         """系統自己拆過一次還是太重的場：不再自動重排，併成一筆決策列給作者。"""
@@ -143,10 +152,10 @@ class Revisit:
             st["已校準章"] = [c for c in st["已校準章"] if not any(st["場"][s]["章"] == c and st["場"][s]["狀態"] == "待寫" for s in st["順序"])]
         q = st.setdefault("待拆", []); q += [s for s in self.heavy(pid, st) if s not in q and s not in st.get("拆過", [])]      # 已經寫好的：排隊由系統拆。每一場只自動拆一次
         self.reader_ask(pid, st)
-        o = ["# 第一次讀的人會在哪裡卡住", "", f"由一個看不到前文、記性普通的讀者，從第一場一段一段讀下來的紀錄。每千字卡住 {allow} 處以內算順。會引用還沒讀到的正文。", ""]
+        o = ["# 第一次讀的人會在哪裡卡住", "", f"由一個只記得剛讀過的一小段、更早的只剩印象的讀者，從第一場一段一段讀下來的紀錄。每千字卡住 {allow} 處以內算順。標「前面寫過」的是前面的場寫過、讀者不記得的事，不算進這一場的數字。會引用還沒讀到的正文。", ""]
         for s in self.done_scenes(st):
             r = self.reading(pid, s)
-            if r: o += [f"## {self.spot(st, s)}（{len(self.stuck_of(r))} 處，每千字 {self.load(pid, st, s)}）", "", *(f"- {x['kind']}：「{x['quote']}」{x['say']}" for x in self.stuck_of(r)), ""]
+            if r: o += [f"## {self.spot(st, s)}（{len(self.stuck_of(r, True))} 處，每千字 {self.load(pid, st, s)}" + (f"；另有 {n} 處前面寫過" if (n := len(self.stuck_of(r)) - len(self.stuck_of(r, True))) else "") + "）", "", *(f"- {x['kind']}{'（前面寫過）' if x.get('前') else ''}：「{x['quote']}」{x['say']}" for x in self.stuck_of(r)), ""]
         self.wr(f"作者/審閱/{pid}-讀者.md", "\n".join(o)); self.wy(P + "進度.yaml", st)
 
     # ---------- 全書追蹤表：程式算，不花錢 ----------

@@ -90,6 +90,7 @@ def gen(s, k=""):
     if k in ("name", "pov", "who", "entry", "whom"): return "甲乙"
     if k == "quote": return user.split("】\n")[-1].strip() if "作者訊息" in user else quote()
     if k == "no": return "1"
+    if k == "word": return os.environ.get("FAKE_WORD", "假的word欄位")
     if k == "basis": return "想要：假的want欄位"
     if k == "end_state": return "" if os.environ.get("FAKE_GAP") else "停在門口"
     if k == "goal" and os.environ.get("FAKE_BETTER_NEW"): return "目標" + h

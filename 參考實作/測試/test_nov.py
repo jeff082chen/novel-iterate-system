@@ -510,9 +510,9 @@ class T(unittest.TestCase):
         s.done(); w = s.ws(); st = s.st(); r = st["巡迴"]["重讀:全書1"]; s.assertIsNone(w.revisit_due("P01", st)); import datetime; old = (datetime.datetime.now() - datetime.timedelta(days=9)).strftime("%Y-%m-%d %H:%M:%S")
         r["時間"] = old; s.assertIsNone(w.revisit_due("P01", st)); r["場數"] -= 1; s.assertEqual(w.revisit_due("P01", st), "全書1"); s.cfg(回訪間隔_天=0); s.assertIsNone(s.ws().revisit_due("P01", st))      # 之後沒有新場景就不必；間隔設零是關掉
         s.cfg(回訪間隔_天=7); w = s.ws(); st["巡迴"] = {}; s.assertIsNone(w.revisit_due("P01", st)); st["場"]["S001"]["版史"][0]["時"] = old; s.assertEqual(w.revisit_due("P01", st), "全書1")      # 從沒讀過：從第一場動筆那天算起
-    def test_150_逐段讀者只看得到自己的記憶和下一段_接著前一場讀(s):
+    def test_150_逐段讀者只看得到記憶_剛讀過的一小段和下一段_接著前一場讀(s):
         s.done(); st = s.st(); ok = [x for x in st["順序"] if st["場"][x]["狀態"] == "完成"]; rd = lambda x: yaml.safe_load((s.w / f"作品/P01/讀者/{x}.yaml").read_text()); s.assertTrue(all(rd(x)["依據版本"] == st["場"][x]["版"] for x in ok))
-        ins = [u for _, sy, u in s.packs() if sy.startswith("你是第一次讀這部小說的普通讀者")]; s.assertTrue(ins); s.assertTrue(all(set(re.findall(r"【(.+?)】", u)) == {"我記得的", "下一段", "這次要交的"} for u in ins)); s.assertIsNone(rd(ok[0])["前"]); s.assertTrue(any("剛翻開第一頁" in u for u in ins)); s.assertEqual(rd(ok[1])["前"], rd(ok[0])["後"])
+        ins = [u for _, sy, u in s.packs() if sy.startswith("你是第一次讀這部小說的普通讀者")]; s.assertTrue(ins); s.assertTrue(all(set(re.findall(r"【(.+?)】", u)) == {"我記得的", "剛讀過的", "下一段", "這次要交的"} for u in ins)); s.assertTrue(any("【剛讀過的】\n（沒有，這是第一頁。）" in u for u in ins) and any("【剛讀過的】\n第" in u for u in ins)); s.assertIsNone(rd(ok[0])["前"]); s.assertTrue(any("剛翻開第一頁" in u for u in ins)); s.assertEqual(rd(ok[1])["前"], rd(ok[0])["後"])
         s.assertFalse([x for x in st.get("深化", []) if x["類"] == "負荷"]); n = s.calls(); s.tick(3); s.assertEqual(n, s.calls()); s.assertIn("第一次讀的人會在哪裡卡住", (s.w / "作者/審閱/P01-讀者.md").read_text())
     def test_151_太重的場_還沒寫的重新校準_已寫的列給作者決定(s):
         s.tick(200, FAKE_STUCK="1"); st = s.st(); s.assertFalse([x for x in st["深化"] if x["類"] == "負荷"]); d = [d for d in st["決策"] if d.get("讀者")]; s.assertEqual(len(d), 1); s.assertTrue(d[0]["claim"].startswith("讀者建議：") and "每千字卡住" in d[0]["claim"]); s.assertFalse(d[0]["high_cost"])
@@ -520,12 +520,19 @@ class T(unittest.TestCase):
         wr = [u for _, sy, u in ps if "【場景卡】" in u and "【第一次讀的人現在記得的】" in u]; s.assertTrue(wr); s.assertIn("每千字", (s.w / "作者/審閱/P01-讀者.md").read_text()); lens = [u for _, sy, u in ps if sy.startswith("你是從頭重讀整部稿子的編輯")]; s.assertTrue(any("【第一次讀的人卡住的地方】" in u for u in lens))
     def test_152_前面的場改了_後面的場不連帶重讀(s):
         s.done(); w = s.ws(); st = s.st(); s.assertIsNone(w.read_due("P01", st)); st["場"]["S001"]["版"] += 1; s.assertEqual(w.read_due("P01", st), "S001"); st["場"]["S001"]["版"] -= 1; st["場"]["S002"]["版"] += 1; s.assertEqual(w.read_due("P01", st), "S002"); s.assertEqual(len(w.segs("甲" * 400 + "\n" + "乙" * 400 + "\n" + "丙" * 100)), 2)
+        f = s.w / "作品/P01/讀者/S002.yaml"; r = yaml.safe_load(f.read_text()); r.pop("量法"); f.write_text(yaml.safe_dump(r, allow_unicode=True)); s.assertEqual(s.ws().read_due("P01", s.st()), "S002")      # 舊量法讀的要重讀
     def test_153_讀者的記性由程式執行(s):
         w = s.ws(); K = lambda *n: [{"name": x, "what": "印象" * 20} for x in n]; nm = lambda m: [k["名"] for k in m["認得"]]
         m = w.remember(None, {"known": K("王大明", "李小華", "陳阿土", "沒出現"), "story": "王大明和陳阿土在吵架"}, "王大明、李小華、陳阿土都來了"); s.assertEqual(nm(m), ["王大明", "李小華"]); s.assertEqual(m["經過"], "王大明和（名字沒記住）在吵架"); s.assertEqual(len(m["認得"][0]["是"]), 30)      # 一段只留兩個新的；沒留住的從經過裡塗掉
         m = w.remember(m, {"known": K("王大明", "李小華"), "story": ""}, "大明走了"); s.assertEqual([(k["見"], k["隔"]) for k in m["認得"]], [(2, 0), (1, 1)])                                         # 只叫後兩個字也算出現
         for _ in range(2): m = w.remember(m, {"known": K("王大明", "李小華"), "story": "李小華呢"}, "沒有人")
         s.assertEqual(nm(m), ["王大明"]); s.assertEqual(m["經過"], "（名字沒記住）呢"); s.assertIn("- 王大明：", w.recall(m)); s.assertIn("剛翻開第一頁", w.recall(None))                             # 只看過一次的，隔兩段以上就忘
+    def test_159_前面的場寫過的事_讀者不記得_不算這一場太重(s):
+        s.done(); w = s.ws(); old = dict(os.environ); s.addCleanup(lambda: (os.environ.clear(), os.environ.update(old))); os.environ.update(PATH=f"{H/'bin'}:{os.environ['PATH']}", FAKE_LOG=str(s.log), FAKE_STUCK="1", FAKE_WORD="黑傘")      # 直接呼叫也只能碰到假模型
+        t = "第abc123場的正文第一句話。她把東西接過去。\n" * 3; a, _ = w.read_text(t, None, "甲", 1, before="前一場有人撐著一把黑傘。\n"); b, _ = w.read_text(t, None, "乙", 2, before=""); ps = s.packs()
+        s.assertTrue(all(x.get("前") for g in a for x in g["卡"]) and w.stuck_of({"段": a}) and not w.stuck_of({"段": a}, True)); s.assertFalse(any(x.get("前") for g in b for x in g["卡"])); s.assertEqual(len(w.stuck_of({"段": b}, True)), len(w.stuck_of({"段": b})))
+        u = [u for _, sy, u in ps if sy.startswith("你是第一次讀這部小說的普通讀者")]; s.assertTrue(any("【剛讀過的】\n前一場有人撐著一把黑傘。" in x for x in u)); s.assertTrue(any("【剛讀過的】\n（沒有，這是第一頁。）" in x for x in u))
+        s.w.joinpath("系統/設定.yaml").write_text(s.w.joinpath("系統/設定.yaml").read_text() + "讀者近文_字: 20\n"); long = "很久以前的一句話，後面不該看到。\n" + "剛剛才讀到的這一句。\n"; s.assertEqual(s.ws().near(long), "剛剛才讀到的這一句。")      # 只留最近的，從段落開頭起算
     def test_155_設定集每個世界面向都要有_缺的退回補_沒用到也不砍(s):
         s.done(); w = s.ws(); import bible; st = s.st(); es = yaml.safe_load((s.w / "作品/P01/設定集.yaml").read_text())["條目"]; s.assertEqual(len(bible.KINDS), 17); s.assertEqual([k for k in bible.WORLD if not any(e["kind"] == k for e in es)], [])
         fill = [u for _, sy, u in s.packs() if "設定集還缺下面幾個面向" in u]; s.assertEqual(len(fill), 1); s.assertIn("【已有的條目】", fill[0]); tr = w.track("P01", st); s.assertIn("世界的各個面向", tr); s.assertIn("政治 1／", tr)
