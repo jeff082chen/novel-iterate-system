@@ -67,7 +67,7 @@ SCHEMA = {
             arcs=L(S(who=T, change=T, steps=L(T)))),
     "場景": S(scenes=L(S(**CARD)), decisions=L(S(claim=T, why=T, alternative=T, high_cost=B))),
     "校準": S(updates=L(S(scene=T, field=E(*CARD), value=T, reason=T)), note=T),
-    "章前校準": S(updates=L(S(scene=T, field=E(*CARD), value=T, reason=T)), later=L(T), note=T),
+    "章前校準": S(updates=L(S(scene=T, field=E(*CARD), value=T, reason=T)), later=L(T), new_scenes=L(S(**CARD)), note=T),
     "查核": S(issues=L(S(kind=E("規則", "設定", "時間", "物件", "認知", "承接", "計畫"), severity=E("必改", "建議"),
                        quote=T, basis=T, basis_source=T, note=T, maybe_intentional=B))),
     "冷讀": S(one_line=T, keep_reading=E("會", "勉強", "不會"), keep=L(T),
@@ -772,16 +772,19 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
     def do_calib(self, pid, ch):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); todo = [s for s in st["順序"] if st["場"][s]["章"] == ch and st["場"][s]["狀態"] == "待寫"]
         first = todo[0]; done = "\n".join(f"{s}：{self.y(P + f'帳本/{s}.yaml').get('summary', '')}" for s in self.before(st, first))
-        everyone = [c["name"] for c in self.y(P + "設定.yaml")["characters"]]
+        everyone = [c["name"] for c in self.y(P + "設定.yaml")["characters"]]; room = self.cfg["回訪新增場上限"]
+        nxt = next((s for s in st["順序"] if st["場"][s]["狀態"] == "待寫" and s not in todo), None)
         for n in range(2):      # 疏密第一次沒有調到位，再調一次
             load, off = self.plan_load(pid, st, todo)
             if n and not off: break
             v, _ = self.call("規劃師", [("作者規則", self.rules(pid)), self.bible(pid, st, full=True), ("人物", self.cast(pid)), self.arcs(pid, st), self.minds(pid, st, first, cap=8000), self.density_block(pid, st), self.reader_block(pid, st), ("已寫出的情節", done), ("帳本", self.facts(pid, st, first, everyone)), *self.extra("規劃師", pid, st),
                 ("即將開寫的場景卡", "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in todo)), ("每張卡片裝了多少事", load),
-                ("這次要交的", "比對實際寫出的內容、設定集與即將開寫的場景卡。只有在卡片和已寫內容或設定集牴觸、或已寫內容讓某個安排不再合理時才更新，地點與移動時間、人物弧線走到哪裡、每個人知道什麼與相信什麼（角色檔）也要對得上；不需要改就交空清單。present 用頓號分隔。\n「每張卡片裝了多少事」標「超出」的場一定要重寫 happens：留下對這一場最重要的幾件，件數照作者要的，拿掉的事不要換個說法塞回去，空出來的篇幅寫反應、閒聊和手上正在做的事。標「不足」的，先把 length 縮短到裝得下這些事就好，仍不夠再加進從既有的人物、線與設定長出來的事，不要另開新的大事件，也不要為了件數把一件事拆成幾件。拿掉的事，這一章後面有場裝得下就移過去，其餘列進 later，一件一句；完全不需要了就不列。")], SCHEMA["章前校準"], ch, sample=n)
+                ("這次要交的", "比對實際寫出的內容、設定集與即將開寫的場景卡。只有在卡片和已寫內容或設定集牴觸、或已寫內容讓某個安排不再合理時才更新，地點與移動時間、人物弧線走到哪裡、每個人知道什麼與相信什麼（角色檔）也要對得上；不需要改就交空清單。present 用頓號分隔。\n「每張卡片裝了多少事」標「超出」的場一定要重寫 happens：留下對這一場最重要的幾件，件數照作者要的，拿掉的事不要換個說法塞回去，空出來的篇幅寫反應、閒聊和手上正在做的事。標「不足」的，先把 length 縮短到裝得下這些事就好，仍不夠再加進從既有的人物、線與設定長出來的事，不要另開新的大事件，也不要為了件數把一件事拆成幾件。拿掉的事，這一章後面有場裝得下就移過去，其餘列進 later，一件一句；完全不需要了就不列。" + ("" if nxt else "\n這一章之後已經沒有場了，拿掉的事沒有地方可以移。故事要收得住的事不能丟：結局、每個主要人物弧線的最後一步、前面埋下而讀者在等的。把這些排成新的場景卡放進 new_scenes，接在這一章最後面，場數越少越好，每一場照同樣的步調，chapter 填這一章的編號；只有真的可有可無的才列進 later。不可以把最後一場改成停在半路。"))], SCHEMA["章前校準"], ch, sample=n)
             for u in v["updates"]:
                 if u["scene"] in todo: self.patch_card(pid, u["scene"], u["field"], u["value"], u["reason"])
-            later = [x.strip() for x in v["later"] if x.strip()] if "　超出" in load else []; nxt = next((s for s in st["順序"] if st["場"][s]["狀態"] == "待寫" and s not in todo), None)
+            later = [x.strip() for x in v["later"] if x.strip()] if "　超出" in load else []
+            new = [self.add_scene(pid, st, {**c, "chapter": ch}, after=[s for s in st["順序"] if st["場"][s]["章"] == ch][-1]) for c in ([c for c in v.get("new_scenes", []) if c["happens"].strip()][:room] if "　超出" in load and not nxt else [])]
+            if new: room -= len(new); todo += new; self.decide(st, [{"claim": f"照你要的步調，{pid} {ch} 原本排的事一場裝不完，後面也沒有場次，所以加了 {len(new)} 場把故事寫完：" + "、".join(f"〈{self.card(pid, s)['title']}〉" for s in new), "why": "步調放慢以後事情要分到更多場；少了這幾場故事會停在半路", "alternative": "不加場：說一聲，改成把這些事壓回原來的最後一場，那一場會比你要的滿", "high_cost": False}])
             if later and nxt: st.setdefault("寫前提醒", {}).setdefault(nxt, []).append("照作者要的步調從前面移過來、還沒交代的事，裝得下再寫：" + "；".join(later))
             elif later: self.decide(st, [{"claim": f"照你要的步調，{pid} {ch} 有 {len(later)} 件原本安排的事放不下，後面也沒有場次，先不寫", "內容": later, "why": "場次裝滿了", "alternative": "想看是哪幾件、想留哪一件，直接說，可以多加一場", "high_cost": False}])
             if not load: break

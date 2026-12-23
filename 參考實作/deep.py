@@ -113,7 +113,7 @@ class Deep:
             loose = "\n".join(f"[{s}] {e['content']}" for s in ids for e in self.y(P + f"帳本/{s}.yaml").get("entries", []) if e["kind"] in ("承諾", "異狀"))
             table = self.track(pid, st); self.wr(P + "追蹤.md", "# 全書追蹤表\n\n每次回訪前由程式重算，會提到還沒寫到的事。\n\n" + table + "\n")
             rest = "\n".join(f"{s}：{self.y(P + f'帳本/{s}.yaml').get('summary', '')}" for s in self.done_scenes(st) if s not in ids)      # 書比一個視窗長：其餘各場給摘要，仍然追得到整部
-            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st, full=True), self.arcs(pid, st), ("全書追蹤表", table), ("第一次讀的人卡住的地方", self.stuck_lines(pid, st, ids)), self.minds(pid, st, cap=8000), past, ("不在這次原文裡的場（摘要）", rest), ("到目前為止的正文", full)], "重讀")
+            v = ask([("作者的構想", self.y(P + "作品.yaml").get("構想原文", "")), ("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st, full=True), self.arcs(pid, st), ("全書追蹤表", table), ("第一次讀的人卡住的地方", self.stuck_lines(pid, st, ids)), self.minds(pid, st, cap=8000), past, ("不在這次原文裡的場（摘要）", rest), ("到目前為止的正文", full)], "重讀")
             plan = [x for x in v["plan"] if x["what"].strip()]
             if plan: k = sum(1 for f in self.p("系統/指令").glob("I*.yaml") if self.y("系統/指令", f.name).get("來源") == "回訪") + 1; st["待生長"] = {"號": f"{k:03d}", "組": f"{lens}{unit}#{n+1}", "plan": plan}
             for s in ids: st["場"][s]["對照"] = self.seen_key(pid, st, s)      # 這次讀過，算對照過目前的設定與前文
