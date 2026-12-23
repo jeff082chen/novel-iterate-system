@@ -44,6 +44,8 @@ def cn(i):
 def heading(i, unit, name):
     return f"第{cn(i)}{unit}" + (f"　{bare(name, unit)}" if bare(name, unit) else "")
 
+JOIN = "<!-- 接著寫 -->"      # 兩場連著寫的地方：排版後看不見，只供程式認出場與場的界線
+
 class Author:
     # ---------- 位置：作者說的是第幾章第幾場，不是 S 編號 ----------
     @staticmethod
@@ -388,7 +390,7 @@ class Author:
 
     def edited_novel(self, path, old, new):
         """作者直接在最新正文裡改字：逐場找出改了哪裡，寫回那一場的版本檔，之後照「作者親改」處理。回傳要提醒作者的話。"""
-        pid = next((q.name for q in self.p("作品").glob("P*") if self.y(f"作品/{q.name}/作品.yaml").get("可讀檔") == path), None); cut = lambda t: re.split(r"(?m)^(?:#.*|＊)[ \t]*$", t)
+        pid = next((q.name for q in self.p("作品").glob("P*") if self.y(f"作品/{q.name}/作品.yaml").get("可讀檔") == path), None); cut = lambda t: re.split(r"(?m)^(?:#.*|＊|<!--.*-->)[ \t]*$", t)
         a, b = ([x.strip() for x in cut(t) if x.strip()] for t in (old, new)); g = self.readable(pid, self.y(f"作品/{pid}/進度.yaml")) if pid else []; head = lambda t: re.findall(r"(?m)^#.*$", t)
         if len(a) != len(b) or len(a) > len(g):
             r = self.p("系統/救援", self.stamp().replace(":", "").replace(" ", "-")); r.mkdir(parents=True, exist_ok=True); (r / path.split("/")[-1]).write_text(new)
@@ -406,7 +408,7 @@ class Author:
         st = self.y(f"作品/{pid}/進度.yaml"); meta = self.y(f"作品/{pid}/作品.yaml"); title = self.y(f"作品/{pid}/設定.yaml").get("title"); out, n, last, part = [], 0, "", None; parts = list(st.get("篇", {}))
         for s, v, i, ch, j in self.readable(pid, st) if title else []:
             if st["場"][s]["篇"] != part: part = st["場"][s]["篇"]; out.append("## " + heading(parts.index(part) + 1, "篇", st["篇"][part]["名"]))
-            out.append("### " + heading(i, "章", st["章"][ch]["名"]) if not j else "＊"); t = self.text(pid, st, s, v); out.append(t); n += len(self.norm(t)); last = s
+            out.append("### " + heading(i, "章", st["章"][ch]["名"]) if not j else JOIN if self.joined(pid, st, s) else "＊"); t = self.text(pid, st, s, v); out.append(t); n += len(self.norm(t)); last = s
         if not last: return None
         f = "小說/" + re.sub(r'[\\/:*?"<>|\s]+', " ", title).strip() + ".md"; old = meta.get("可讀檔")
         if old != f:

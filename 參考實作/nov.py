@@ -53,7 +53,7 @@ L = lambda x: {"type": "array", "items": x}
 E = lambda *v: {"type": "string", "enum": list(v)}
 
 CARD = dict(chapter=T, title=T, when=T, where=T, present=L(T), pov=T, happens=T, wants=T,
-            must_not_reveal=T, end_state=T, depends_on=L(T), length=T)
+            must_not_reveal=T, end_state=T, depends_on=L(T), length=T, continues=B)
 PERSON = S(name=T, nature=T, basics=T, want=T, traits=L(S(kind=E(*KINDS), what=T)), speech=T, speech_samples=L(T))
 SCHEMA = {
     "開案": S(given=L(T), suggested=L(S(item=T, choice=T, why=T)), free=L(T), ask=L(S(question=T, why=T, default=T)),
@@ -447,7 +447,20 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         c = self.card(pid, sid); n = dict(title="場名", when="時間", where="地點", present="在場", pov="視角", happens="發生的事",
                                           wants="各人此刻想要的", must_not_reveal="此時不能說破", end_state="結束時的狀態", length="篇幅")
         t = "\n".join(f"{z}：{'、'.join(c[k]) if isinstance(c[k], list) else c[k]}" for k, z in n.items() if c.get(k))
-        return t + ("\n作者對這一場的要求：" + "；".join(c["作者要求"]) if c.get("作者要求") else "") + ("\n編輯提醒（自然地做到，做不到就在旁註說明）：" + "；".join(c["編輯提醒"]) if c.get("編輯提醒") else "")
+        return t + self.joint(pid, sid) + ("\n作者對這一場的要求：" + "；".join(c["作者要求"]) if c.get("作者要求") else "") + ("\n編輯提醒（自然地做到，做不到就在旁註說明）：" + "；".join(c["編輯提醒"]) if c.get("編輯提醒") else "")
+
+    def joined(self, pid, st, sid):
+        """這一場是不是接著上一場寫下去：同一章、卡片標了 continues。這種邊界只是分開寫，不是場景切換。"""
+        o = st["順序"]; i = o.index(sid); return bool(i and st["場"][o[i - 1]]["章"] == st["場"][sid]["章"] and self.card(pid, sid).get("continues"))
+
+    def joint(self, pid, sid):
+        """卡片後面由程式加的話：接著上一場寫，或下一場會接著這一場寫。"""
+        st = self.y(f"作品/{pid}/進度.yaml"); o = st.get("順序", []); out = ""
+        if sid not in o: return out
+        if self.joined(pid, st, sid): out += "\n接著上一場寫：時間、地點、在場的人都沒變，中間沒有跳過任何事。從上一場最後一句接下去，不要重新開場，不要重新交代場地、人和剛講定的事。"
+        nxt = o[o.index(sid) + 1:][:1]
+        if nxt and self.joined(pid, st, nxt[0]): out += "\n下一場會從這一場的最後一句直接接下去：這一場不要收尾，停在事情進行到一半也可以。"
+        return out
 
     def alike(self, cs, arcs, tag):
         """欄位比不出意思上的雷同，請查核員看整組人。有弧線時只問弧線。"""
@@ -773,7 +786,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
     def do_calib(self, pid, ch):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); todo = [s for s in st["順序"] if st["場"][s]["章"] == ch and st["場"][s]["狀態"] == "待寫"]
         first = todo[0]; done = "\n".join(f"{s}：{self.y(P + f'帳本/{s}.yaml').get('summary', '')}" for s in self.before(st, first))
-        everyone = [c["name"] for c in self.y(P + "設定.yaml")["characters"]]; room = self.cfg["一次加場上限"]
+        everyone = [c["name"] for c in self.y(P + "設定.yaml")["characters"]]; room = 0 if ch in st.get("校準加過", []) else self.cfg["一次加場上限"]      # 一章只在第一次校準時加場：讀者再嫌重只能在現有的場之間調，否則每校準一次就多幾場
         for n in range(2):      # 疏密第一次沒有調到位，再調一次
             load, off = self.plan_load(pid, st, todo)
             if n and not off: break
@@ -787,7 +800,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
                 here = [s for s in st["順序"] if st["場"][s]["章"] == ch]; a = c.pop("after", "").strip(); a = a if a in here else here[-1]
                 while new and st["順序"][st["順序"].index(a) + 1:][:1] and st["順序"][st["順序"].index(a) + 1] in new: a = st["順序"][st["順序"].index(a) + 1]
                 new.append(self.add_scene(pid, st, {**c, "chapter": ch}, after=a))
-            if new: room -= len(new); todo += new; self.decide(st, [{"claim": f"照你要的步調，{pid} {ch} 原本排的事裝不完，多排了 {len(new)} 場：" + "、".join(f"〈{self.card(pid, s)['title']}〉" for s in new), "why": "步調放慢以後，同樣的事要分到更多場；篇幅會變長，劇情不刪", "alternative": "不加場：說一聲，改成把這些事壓回原來的場，那幾場會比你要的滿", "high_cost": False}])
+            if new: room -= len(new); todo += new; st.setdefault("校準加過", []).append(ch); self.decide(st, [{"claim": f"照你要的步調，{pid} {ch} 原本排的事裝不完，多排了 {len(new)} 場：" + "、".join(f"〈{self.card(pid, s)['title']}〉" for s in new), "why": "步調放慢以後，同樣的事要分到更多場；篇幅會變長，劇情不刪", "alternative": "不加場：說一聲，改成把這些事壓回原來的場，那幾場會比你要的滿", "high_cost": False}])
             if later: self.decide(st, [{"claim": f"照你要的步調，{pid} {ch} 有 {len(later)} 件原本安排的事規劃時判斷可以不要，先不寫", "內容": later, "why": "拿掉以後這一章比較順；不是因為篇幅放不下", "alternative": "想看是哪幾件、想留哪一件，直接說，會多加一場", "high_cost": False}])
             if not load: break
         st["已校準章"].append(ch); self.wy(P + "進度.yaml", st)
@@ -954,7 +967,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
             sc = st["場"][s]
             if sc["篇"] != aid: continue
             if sc["章"] != ch: ch = sc["章"]; out.append(f"## {st['章'][ch]['名']}")
-            else: out.append("＊")
+            elif not self.joined(pid, st, s): out.append("＊")
             out.append(self.text(pid, st, s, sc.get(ver)))
         return "\n\n".join(out)
 

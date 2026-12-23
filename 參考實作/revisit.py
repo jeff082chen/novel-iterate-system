@@ -120,19 +120,26 @@ class Revisit:
         iid = f"I{len(list(self.p('系統/指令').glob('I*.yaml')))+1:04d}"; was = {s: self.load(pid, st, s) for s in ids}
         raw = "（系統自己做的調整，不是你的指示）" + "、".join(f"{self.spot(st, s)}（每千字卡住 {was[s]} 處）" for s in ids) + f"對第一次讀的人太重，{allow} 處以內才算順。把這幾場各拆成幾場，或把當場用不到的人、名詞和說明移到後面第一次用到的地方，讓每一場只放讀者一次吃得下的份量。劇情不刪：原來發生的每一件事都要留在某一場，篇幅和場數增加沒有關係。"
         it = {"type": "改規劃或設定", "quote": raw, "goal": raw + "\n\n第一次讀的人卡住的地方：\n" + self.stuck_lines(pid, st, ids), "done_when": f"拆開後每一場，第一次讀的人每千字卡住不超過 {allow} 處；原來的事都還在", "scenes": ids}
-        ins = {"鍵": f"讀者-{key}", "原話": raw, "收到": self.stamp(), "專案": pid, "狀態": "執行中", "場": [], "項目": [it], "來源": "讀者", "步": f"拆場　{pid}　{key}", "拆前": was}
+        ins = {"鍵": f"讀者-{key}", "原話": raw, "收到": self.stamp(), "專案": pid, "狀態": "執行中", "場": [], "項目": [it], "來源": "讀者", "步": f"拆場　{pid}　{key}", "拆前": was, "拆前處": self.stuck_n(pid, ids)}
         old = list(st["順序"]); hit, note = self.replan(pid, st, iid, it, raw); self.side_into(iid, ins); new = [s for s in st["順序"] if s not in old]
         st.setdefault("拆過", []).extend(ids + new); st.setdefault("讀者提過", []).extend(new); ins.update(場=sorted(set(hit)), 新場=new); self.revive(st); self.wy(P + "進度.yaml", st)
         if not hit: ins["狀態"] = "已完成"      # 沒有要重寫的場，不必等驗收
         if not hit and not new: self.reader_ask(pid, st); self.wy(P + "進度.yaml", st); self.reply(iid, ins, "第一次讀的人在這幾場卡住太多，但規劃時找不到拆得開的地方，沒有動。"); return
         self.reply(iid, ins, "第一次讀的人在" + "、".join(self.spot(st, s) for s in ids) + f"卡住太多，系統把它拆開重排：重寫 {len(hit)} 場，多排 {len(new)} 場。劇情不刪，篇幅會變長。寫完會再讓讀者讀一次，數字寫在這裡。\n\n不要這次的調整，就說「撤回 {iid}」。")
 
+    def stuck_n(self, pid, ids): return sum(len(self.stuck_of(self.reading(pid, s), True)) for s in ids)
+
     def split_done(self, pid, st, iid, ins):
-        """拆完重寫好了：報告讀者的數字。還是太重的，下一次逐段讀到時列給作者。"""
+        """拆完重寫好了：報告讀者的數字。卡住的總處數沒有變少，就只是把同樣多的疑問攤在更長的篇幅裡，整次還原。"""
         ids = [s for s in ins["場"] + ins.get("新場", []) if s in st["場"]]; wait = [s for s in ids if st["場"][s]["狀態"] != "完成"]
-        now = {s: self.load(pid, st, s) for s in ids if s not in wait}; ins["狀態"] = "已完成"; ins["拆後"] = now
-        self.reader_ask(pid, st); self.wy(f"作品/{pid}/進度.yaml", st)
-        self.reply(iid, ins, "拆開以後，第一次讀的人每千字卡住：" + "、".join(f"{self.spot(st, s)} {n} 處" for s, n in now.items()) + "（原來：" + "、".join(f"{n} 處" for n in ins.get("拆前", {}).values()) + "）。" + (f"另有 {len(wait)} 場還沒寫到。" if wait else ""))
+        now = {s: self.load(pid, st, s) for s in ids if s not in wait}; was, n = ins.get("拆前處"), self.stuck_n(pid, ids); ins.update(狀態="已完成", 拆後=now, 拆後處=n)
+        say = "拆開以後，第一次讀的人每千字卡住：" + "、".join(f"{self.spot(st, s)} {x} 處" for s, x in now.items()) + "（原來：" + "、".join(f"{x} 處" for x in ins.get("拆前", {}).values()) + "）。" + (f"卡住的地方一共 {was} 處 → {n} 處。" if was is not None else "") + (f"另有 {len(wait)} 場還沒寫到。" if wait else "")
+        if was is None or wait or n < was: self.reader_ask(pid, st); self.wy(f"作品/{pid}/進度.yaml", st); return self.reply(iid, ins, say)
+        self.reply(iid, ins, say + "卡住的地方沒有變少，只是攤在更長的篇幅裡，所以還原成拆之前的樣子。"); self.wy(f"作品/{pid}/進度.yaml", st)
+        jid = f"I{len(list(self.p('系統/指令').glob('I*.yaml')))+1:04d}"; raw = f"（系統自己做的，不是你的指示）撤回 {iid}：拆開以後第一次讀的人沒有少卡住。"
+        j = {"鍵": f"還原-{ins['鍵']}", "原話": raw, "收到": self.stamp(), "專案": pid, "狀態": "執行中", "場": [], "項目": [], "來源": "還原"}
+        def done(t, s="已完成"): j["狀態"] = s; self.reply(jid, j, t)
+        self.undo(jid, j, [iid], done, pid, st); st = self.y(f"作品/{pid}/進度.yaml"); self.reader_ask(pid, st); self.wy(f"作品/{pid}/進度.yaml", st)
 
     def reader_now(self, pid, st, sid):
         """給寫手：讀者讀到這一場之前真正留住的東西。"""
