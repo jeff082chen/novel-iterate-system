@@ -187,14 +187,18 @@ class Author:
         if asked: v["reply"] = (v["reply"].strip() + "\n\n" + self.answer(pid, "\n".join(asked), iid)).strip()
         for a in v["answers"]:
             if a != iid and self.p(f"系統/指令/{a}.yaml").exists() and (o := self.y(f"系統/指令/{a}.yaml"))["狀態"] == "待作者" and o.get("專案") == pid: o["狀態"] = "已完成"; self.reply(a, o, f"由 {iid} 接手。")
-        if (z := self.side.pop("改名", None)): ins["改名"] = [list(x) for x in z]
-        if (z := self.side.pop("排列", None)): ins["排列"] = z
-        for a, b in self.side.pop(iid, []): ins["新場"] = ins.get("新場", []) + a; ins["移除場"] = ins.get("移除場", []) + b
+        self.side_into(iid, ins)
         rule = any(i["type"] == "常設規則" for i in v["items"])
         if hit or rule or any(i["type"] == "改規劃或設定" for i in v["items"]): self.revive(st)      # 標準變了，收斂過的地方值得再看
         busy = hit or self.y(P + f"審核/{iid}-設定變更.yaml") or v["trials"] or any(r["指令"] == iid for r in st.get("待驗規則", []))
         ins.update(項目=v["items"], 場=sorted(set(hit)), 狀態="執行中" if busy else ("待作者" if v["needs_author"] else "已完成"), 做了=bool(quick)); self.wy(P + "進度.yaml", st)
         self.reply(iid, ins, "\n\n".join(x for x in [v["reply"], "\n".join(f"- {n}" for n in notes), v["assumptions"] and "採用的假設：" + v["assumptions"], v["needs_author"] and "需要你決定：" + v["needs_author"]] if x))
+
+    def side_into(self, iid, ins):
+        """改規劃時順手做掉的事（改名、搬場、增刪場），記在指示上，撤回時才還原得了。"""
+        if (z := self.side.pop("改名", None)): ins["改名"] = [list(x) for x in z]
+        if (z := self.side.pop("排列", None)): ins["排列"] = z
+        for a, b in self.side.pop(iid, []): ins["新場"] = ins.get("新場", []) + a; ins["移除場"] = ins.get("移除場", []) + b
 
     def passage(self, text, a, b):
         """作者說喜歡的一段：從第一句到最後一句，換成正文裡實際的整句。只指一句就是那一句。"""
@@ -216,7 +220,7 @@ class Author:
         if not o or k == iid or o["狀態"] == "已撤回": return say(f"{k} 不存在，或已經撤回過。", "已拒絕")
         if re.search(r"核准|確認|用試筆|切換專案|停|恢復|繼續|用方向", w := self.canon(o["原話"])) and self.FIXED.fullmatch(w): return say(f"「{w}」這種指令沒有東西可以還原。要改變它，直接下相反或新的指令，例如說要改什麼、切換回去、換另一份試筆。", "已拒絕")
         st = st or self.y(P + "進度.yaml"); notes = []; clash = []; hit = []
-        after = self.git("log", "-F", f"--grep=指令　{o['鍵']}", "--format=%H", "-1", check=False)
+        after = self.git("log", "-F", f"--grep={o.get('步') or '指令　' + o['鍵']}", "--format=%H", "-1", check=False)
         if after:
             for f in self.git("diff", "--name-only", f"{after}^", after, "--", P + "設定.yaml", P + "設定集.yaml", P + "規劃", P + "作品.yaml", P + "聲音.md", "作者/規則").splitlines():
                 a, b_ = self.git("show", f"{after}^:{f}", check=False), self.git("show", f"{after}:{f}", check=False); cur = self.rd(f)
@@ -412,7 +416,7 @@ class Author:
         return f, last, n
 
     NEXT = {"寫": "寫{}的初稿", "檢": "檢查{}", "改": "修改{}", "複核": "改完後再核對{}", "入帳": "記下{}發生的事", "角色": "記下{}裡每個人帶走了什麼", "設定維護": "把新寫的內容記進設定集", "對帳": "拿紀錄和正文互相核對", "設定加深": "替下一章補設定", "校準": "開寫前檢查下一章的安排", "密度": "量這一章有多擠",
-            "巡迴": "用「{}」的角度重讀，找可以更好的地方", "深化": "試改幾個地方，贏過原稿才採用", "考據規劃": "找值得查證的細節", "深化考據": "查證資料", "考據": "查證資料", "送審": "整理一份給你看的版本", "驗收": "檢查你要求的事有沒有做到", "試寫": "寫試寫稿", "規則驗證": "檢查新規則有沒有做到", "漂移": "確認改了幾次之後沒有變差", "找對標": "找可以對照的作品", "附加紀錄": "更新風格紀錄", "規劃": "規劃：{}", "指令": "處理你的訊息"}
+            "巡迴": "用「{}」的角度重讀，找可以更好的地方", "深化": "試改幾個地方，贏過原稿才採用", "生長": "照重讀全書的結論，調整設定、人物和後面的大綱", "考據規劃": "找值得查證的細節", "深化考據": "查證資料", "考據": "查證資料", "送審": "整理一份給你看的版本", "驗收": "檢查你要求的事有沒有做到", "試寫": "寫試寫稿", "規則驗證": "檢查新規則有沒有做到", "漂移": "確認改了幾次之後沒有變差", "找對標": "找可以對照的作品", "附加紀錄": "更新風格紀錄", "規劃": "規劃：{}", "指令": "處理你的訊息"}
 
     def render(self, doing="", wait=""):
         s = self.y("系統/狀態.yaml"); pid = s["作用專案"]; spent, held = self.ledger(); o = [f"# 狀況　{self.stamp()[5:16]} 更新", ""]

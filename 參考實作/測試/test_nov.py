@@ -472,6 +472,35 @@ class T(unittest.TestCase):
         s.done(); a = s.st(); s.run_("say", "後半移到新的一章"); s.tick(1); n = max(x.stem for x in (s.w / "系統/指令").glob("I*.yaml")); s.assertNotEqual(len(s.st()["章"]), len(a["章"])); s.run_("say", f"撤回 {n}"); s.tick(1); b = s.st()
         s.assertEqual((b["順序"], list(b["章"]), {x: y["章"] for x, y in b["場"].items()}), (a["順序"], list(a["章"]), {x: y["章"] for x, y in a["場"].items()})); w = s.ws(); s.assertTrue(all(w.card("P01", x)["chapter"] == b["場"][x]["章"] for x in b["順序"]))
         s.run_("say", "把第一章的章名改掉"); s.tick(1); n = max(x.stem for x in (s.w / "系統/指令").glob("I*.yaml")); c = s.st()["章"]; s.assertIn("新的章名", [x["名"] for x in c.values()]); s.run_("say", f"撤回 {n}"); s.tick(1); s.assertEqual([x["名"] for x in s.st()["章"].values()], [x["名"] for x in a["章"].values()])
+    def old_visit(s, days=8, **k):
+        """把上次重讀的時間往前撥，模擬過了幾天。"""
+        import datetime; f = s.w / "作品/P01/進度.yaml"; st = s.st(); st["巡迴"]["重讀:全書1"].update(時間=(datetime.datetime.now() - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S"), **k); f.write_text(yaml.safe_dump(st, allow_unicode=True))
+    def plant(s, **e):
+        b = s.bib(); b["條目"].append({"name": "沒人用的計畫", "kind": "地理", "keys": [], "always": False, "secret": False, "body": "計畫了但沒寫到", "undecided": "", "links": [], "起": {"據": "計畫"}, "現況": [], **e}); (s.w / "作品/P01/設定集.yaml").write_text(yaml.safe_dump(b, allow_unicode=True))
+    def test_144_回訪之後設定人物大綱跟著長_也砍_而且整次可以撤回(s):
+        s.cfg(未核准篇後可先寫場數=0); s.tick(200); s.plant(); s.old_visit(); a = s.st(); todo = [x for x in a["順序"] if not a["場"][x]["版"]]; s.assertTrue(todo); w = s.ws(); card = w.card("P01", todo[0])["happens"]; facts = len(s.bib()["條目"][0]["現況"]); s.assertTrue(facts)
+        out = s.tick(2, FAKE_GROW="1"); s.assertIn("巡迴　P01　重讀", out); s.assertIn("生長　P01", out); b = s.st(); by = {e["name"]: e for e in s.bib()["條目"]}; n = max(x.stem for x in (s.w / "系統/指令").glob("I*.yaml")); ins = yaml.safe_load((s.w / f"系統/指令/{n}.yaml").read_text())
+        s.assertEqual(ins["來源"], "回訪"); r = (s.w / f"作者/回覆/{n}.md").read_text(); s.assertIn(f"撤回 {n}", r); s.assertNotIn("回訪新條目", r); s.assertIn("回訪新條目", next((s.w / "作者/審閱").glob("P01-回訪-*.md")).read_text()); s.assertIn("回訪新條目", by); s.assertNotIn("沒人用的計畫", by); s.assertEqual((by["甲乙"]["body"], len(by["甲乙"]["現況"])), ("回訪補過的內文", facts))      # 正文記下的事實照留
+        s.assertEqual(w.card("P01", todo[0])["happens"], "回訪改過的卡片"); s.assertNotEqual(w.card("P01", "S001")["happens"], "回訪改過的卡片"); s.assertIn("S001", b["順序"]); s.assertEqual(len(b["順序"]), len(a["順序"]) + 2)      # 已寫的場不能刪、卡片不改；新場有上限
+        d = [x["claim"] for x in b["決策"]]; s.assertTrue(any("回訪建議新增一場" in x for x in d)); s.assertTrue(any("結局改成開放式" in x for x in d)); x = [x for x in b["深化"] if x["目標"].startswith("（回訪）")]; s.assertEqual((x[-1]["場"], x[-1]["狀態"], b["場"]["S001"]["版"]), ("S001", "待做", a["場"]["S001"]["版"]))      # 已寫正文要改：排去比較，不直接動
+        arc = yaml.safe_load((s.w / "作品/P01/規劃/全書.yaml").read_text())["arcs"][0]; s.assertEqual(arc["steps"][-1], "回訪新步驟"); s.assertTrue(all(r["步"] in arc["steps"] for r in arc.get("到達", []))); s.assertGreaterEqual(len(arc["steps"]), 1 + len(arc.get("到達", [])))
+        s.run_("say", f"撤回 {n}"); s.tick(1); c = s.st(); by = {e["name"]: e for e in s.bib()["條目"]}; s.assertEqual(c["順序"], a["順序"]); s.assertIn("沒人用的計畫", by); s.assertNotIn("回訪新條目", by); s.assertNotEqual(by["甲乙"]["body"], "回訪補過的內文"); s.assertEqual(w.card("P01", todo[0])["happens"], card)
+    def test_145_收斂之後隔幾天還是會從頭再讀_設成零就不會(s):
+        s.done(); n = s.calls(); s.tick(3); s.assertEqual(n, s.calls()); s.old_visit(); out = s.tick(1); s.assertIn("巡迴　P01　重讀", out); s.assertGreater(s.calls(), n); n = s.calls(); s.tick(3); s.assertEqual(n, s.calls()); s.assertTrue((s.w / "作品/P01/追蹤.md").exists())
+        s.cfg(回訪間隔_天=0); s.old_visit(); s.tick(3); s.assertEqual(n, s.calls()); s.cfg(回訪間隔_天=30); s.old_visit(20); s.tick(3); s.assertEqual(n, s.calls())
+    def test_146_每場記下對照過哪一版設定與前文_之後改了會列出來_回訪後算對過(s):
+        s.done(); w = s.ws(); st = s.st(); ok = [x for x in st["順序"] if st["場"][x]["狀態"] == "完成"]; s.assertTrue(all("對照" in st["場"][x] for x in ok)); s.assertEqual(w.stale("P01", st), {})
+        b = s.bib(); b["條目"][0]["body"] = "後來改過的設定"; (s.w / "作品/P01/設定集.yaml").write_text(yaml.safe_dump(b, allow_unicode=True)); old = w.stale("P01", st); s.assertTrue(old); s.assertTrue(all(b["條目"][0]["name"] in v for v in old.values())); s.assertIn("檢查過之後", w.track("P01", st))
+        st["場"]["S001"]["版"] += 1; s.assertIn("前文 S001", w.stale("P01", st).get("S002", [])); s.assertTrue(any(k.startswith("角色檔 ") for k in st["場"]["S002"]["對照"])); s.old_visit(); s.tick(1); s.assertEqual(s.ws().stale("P01", s.st()), {})
+    def test_147_追蹤表列出沒用到的設定_沒了結的線_人物出場(s):
+        s.done(); s.plant(); s.plant(name="還沒辦的事", kind="任務", keys=["正文第一句"]); w = s.ws(); t = w.track("P01", s.st()); a, b_, c = t.index("還沒了結的任務與伏筆"), t.index("計畫了、正文還沒用到的設定"), t.index("人物出場")
+        s.assertIn("還沒辦的事", t[a:b_]); s.assertIn("第一次 S001", t[a:b_]); s.assertIn("沒人用的計畫", t[b_:c]); s.assertIn("後面的卡片沒有提到", t[b_:c]); s.assertIn("甲乙：出場", t[c:]); s.assertIn("人物變化走到哪", t[c:]); s.assertIn("步走了", t[c:])
+    def test_148_全部寫完之後不自己加場_改成問作者(s):
+        s.done(); s.run_("say", "核准 P01 A01 v1"); s.tick(300); a = s.st(); s.assertTrue(all(x["版"] for x in a["場"].values())); s.old_visit(); s.tick(2, FAKE_GROW="1"); b = s.st(); s.assertEqual(b["順序"], a["順序"]); s.assertTrue(any("寫完之後才想加的場" in x["claim"] for x in b["決策"]))
+    def test_149_寫作途中太久沒從頭讀_換章時先回訪(s):
+        s.done(); w = s.ws(); st = s.st(); r = st["巡迴"]["重讀:全書1"]; s.assertIsNone(w.revisit_due("P01", st)); import datetime; old = (datetime.datetime.now() - datetime.timedelta(days=9)).strftime("%Y-%m-%d %H:%M:%S")
+        r["時間"] = old; s.assertIsNone(w.revisit_due("P01", st)); r["場數"] -= 1; s.assertEqual(w.revisit_due("P01", st), "全書1"); s.cfg(回訪間隔_天=0); s.assertIsNone(s.ws().revisit_due("P01", st))      # 之後沒有新場景就不必；間隔設零是關掉
+        s.cfg(回訪間隔_天=7); w = s.ws(); st["巡迴"] = {}; s.assertIsNone(w.revisit_due("P01", st)); st["場"]["S001"]["版史"][0]["時"] = old; s.assertEqual(w.revisit_due("P01", st), "全書1")      # 從沒讀過：從第一場動筆那天算起
     def test_125_改書名篇名和開場前的記憶(s):
         s.done(); s.run_("say", "書名和時空換一下，篇名也改，他記得的事也不對"); s.tick(1); st = s.st(); s.assertEqual(st["篇"]["A01"]["名"], "新篇名"); se = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(se["title"], "假的value欄位")
         o = yaml.safe_load((s.w / "作品/P01/角色/起點.yaml").read_text())["items"]; ks = [b["號"] for m in o for b in m["beliefs"]]; s.assertEqual(len(ks), len(set(ks))); s.assertTrue((s.w / "小說/假的value欄位.md").exists()); s.assertIn("新篇名", (s.w / "小說/假的value欄位.md").read_text())

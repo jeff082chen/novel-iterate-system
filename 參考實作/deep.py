@@ -12,7 +12,7 @@ DEEP_SCHEMA = {
     "人物走樣": S(items=L(S(who=T, quote=T, basis=T, note=T))),
     "考據規劃": S(items=L(S(aspect=E("服裝", "用品道具", "地點動線", "天氣光線", "飲食", "職業手藝", "制度價格", "用語", "時代"),
                        state=E("已寫但沒有根據", "寫得籠統", "該寫卻沒寫"), quote=T, question=T, why=T, goal=T))),
-    "重讀": S(items=L(S(type=E("可先埋", "沒下文", "太齊", "吃書", "人物", "節奏", "擴充"), quotes=L(T), note=T, changes=CH))),
+    "重讀": S(items=L(S(type=E("可先埋", "沒下文", "太齊", "吃書", "人物", "節奏", "擴充"), quotes=L(T), note=T, changes=CH)), plan=L(S(act=E("砍", "長"), about=E("設定", "人物", "大綱"), what=T, why=T))),
     "風格": S(items=L(S(kind=E("敘述", "描寫", "對話"), drift_quote=T, model_quote=T, note=T, scene=T, goal=T))),
     "評論": S(verdict=E("會想一直讀", "讀得下去", "會放下"), why=T, curve=L(S(scene=T, pull=E("抓住", "普通", "想跳過"), moment=T)),
             ai_taste=L(S(quote=T, cause=T)), dull=L(S(quote=T, note=T)), best=L(T), changes=CH),
@@ -22,7 +22,7 @@ DEEP_SCHEMA = {
 # 鏡頭：角色、範圍、採用門檻。順序就是第一輪的順序：先動結構，再加材料，最後才統一風格
 LENS = {"重讀": ("重讀編輯", "全書", "結構"), "評論": ("評論者", "篇", "觀感"), "考據": ("考據師", "場", "材料"),
         "對標": ("對標讀者", "章", "觀感"), "風格": ("風格校閱", "全書", "結構")}
-DEEP_CONFIG = {"連續空手幾次就收斂": 2, "同一單位最多巡幾次": 12, "累積幾項採用就出新版": 6, "幾次採用後檢查漂移": 4, "全書重讀間隔_採用數": 3, "重讀視窗_字": 120000,
+DEEP_CONFIG = {"連續空手幾次就收斂": 2, "同一單位最多巡幾次": 12, "累積幾項採用就出新版": 6, "幾次採用後檢查漂移": 4, "全書重讀間隔_採用數": 3, "重讀視窗_字": 120000, "回訪間隔_天": 7, "回訪新增場上限": 2,
                "每場每輪考據題數": 2, "研究員單次上限_USD": 0.6, "對標作品數": 4, "找對標上限_USD": 2.0, "對標長度_字": 2500, "深化每日上限_USD": 0, "篇幅容許倍數": 1.3, "每場考據最多輪數": 3, "考據增幅上限": 0.08}
 
 
@@ -49,6 +49,7 @@ class Deep:
         r = st.setdefault("巡迴", {}).get(f"{lens}:{unit}")
         if not r or r["場數"] < len(ids): return True
         if lens == "對標" and not first and len(self.benchmarks(st)) > r.get("對照數", 99): return True      # 作者加了新的對照作品
+        if lens == "重讀" and not first and self.cfg["回訪間隔_天"] and r.get("時間") and self.days_since(r["時間"]) >= self.cfg["回訪間隔_天"]: return True      # 就算已經收斂，隔一段時間還是從頭讀一次
         if first or r["次"] - r.get("重置於", 0) >= self.cfg["每場考據最多輪數" if lens == "考據" else "同一單位最多巡幾次"]: return False      # 一場戲值得查的東西有限；再查下去只是加細節
         changed = sum(st["場"][s].get("採用累計", 0) for s in ids) - r["當時採用"]
         need = self.cfg["全書重讀間隔_採用數"] if LENS[lens][1] == "全書" else 2
@@ -67,6 +68,7 @@ class Deep:
         cap = self.cfg["深化每日上限_USD"]
         if cap and not first and self.spent_today() >= cap: return None
         many = self.cfg["平行數"]
+        if st.get("待生長"): return ("生長", pid, st["待生長"]["號"])
         if any(x.get("深化") and "結果" not in x for x in st.get("待查", [])): return ("深化考據", pid)
         batch = {}
         for x in st.get("深化", []):                      # 不同場景可以同時改；同一場一次只改一項
@@ -107,7 +109,12 @@ class Deep:
         if lens == "重讀":
             todo = "\n\n".join(f"{s}\n{self.card_text(pid, s)}" for s in st["順序"] if st["場"][s]["狀態"] == "待寫")
             loose = "\n".join(f"[{s}] {e['content']}" for s in ids for e in self.y(P + f"帳本/{s}.yaml").get("entries", []) if e["kind"] in ("承諾", "異狀"))
-            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st), ("還沒了結的任務與伏筆", self.open_threads(pid, st)), self.minds(pid, st, cap=8000), past, ("到目前為止的正文", full)], "重讀")
+            table = self.track(pid, st); self.wr(P + "追蹤.md", "# 全書追蹤表\n\n每次回訪前由程式重算，會提到還沒寫到的事。\n\n" + table + "\n")
+            rest = "\n".join(f"{s}：{self.y(P + f'帳本/{s}.yaml').get('summary', '')}" for s in self.done_scenes(st) if s not in ids)      # 書比一個視窗長：其餘各場給摘要，仍然追得到整部
+            v = ask([("後面還沒寫的場景計畫", todo), ("帳本中的承諾與異狀", loose), *self.extra("重讀編輯", pid, st), self.bible(pid, st, full=True), self.arcs(pid, st), ("全書追蹤表", table), self.minds(pid, st, cap=8000), past, ("不在這次原文裡的場（摘要）", rest), ("到目前為止的正文", full)], "重讀")
+            plan = [x for x in v["plan"] if x["what"].strip()]
+            if plan: k = sum(1 for f in self.p("系統/指令").glob("I*.yaml") if self.y("系統/指令", f.name).get("來源") == "回訪") + 1; st["待生長"] = {"號": f"{k:03d}", "組": f"{lens}{unit}#{n+1}", "plan": plan}
+            for s in ids: st["場"][s]["對照"] = self.seen_key(pid, st, s)      # 這次讀過，算對照過目前的設定與前文
             for i in v["items"]:
                 good = [q for q in i["quotes"] if have(q)]
                 if len(good) < (2 if i["type"] == "吃書" else 1): continue
@@ -133,7 +140,7 @@ class Deep:
         if lens == "評論": self.blame(pid, st, ids, v); self.trim(pid, st, ids, grp, v["dull"])
         for s, g, k in new:
             if s in st["場"]: self.add_deep(st, lens, k, s, g, grp)
-        r.update(次=n + 1, 空手=r["空手"] + 1, 場數=len(ids), 當時採用=sum(st["場"][s].get("採用累計", 0) for s in ids)); self.wy(P + "進度.yaml", st)
+        r.update(次=n + 1, 空手=r["空手"] + 1, 場數=len(ids), 時間=self.stamp(), 當時採用=sum(st["場"][s].get("採用累計", 0) for s in ids)); self.wy(P + "進度.yaml", st)
 
     def do_planresearch(self, pid, units):
         """主動考據：不等寫手說不確定，逐場找出值得查、查了會讓場面更可信的東西。"""

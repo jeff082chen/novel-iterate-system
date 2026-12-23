@@ -33,6 +33,16 @@ def gen(s, k=""):
         return e[0]
     if s["type"] == "object": return {x: gen(y, x) for x, y in s["properties"].items()}
     if s["type"] == "array":
+        grow = os.environ.get("FAKE_GROW", "") if "【回訪結論】" in user else ""; nxt = re.findall(r"(S\d+)（(C\d+)[^）]*待寫）", user)
+        if k == "plan": return [gen(s["items"], k)] if os.environ.get("FAKE_GROW") else []
+        if grow and k == "bible_updates": return [{**gen(s["items"], k), "name": n, "body": b} for n, b in (("回訪新條目", "回訪長出來的設定"), ("沒人用的計畫", ""), ("甲乙", "回訪補過的內文"))]
+        if grow and k == "card_updates": return [{"scene": x, "field": "happens", "value": "回訪改過的卡片"} for x in [(nxt or [("S001", "")])[0][0], "S001"]]
+        if grow and k == "new_scenes" and nxt: return [{**{x: "假的" + x for x in s["items"]["properties"]}, "after": nxt[0][0], "chapter": nxt[0][1], "title": f"回訪新場{i}", "present": ["甲乙"], "depends_on": [], "length": "2000"} for i in range(3)]
+        if grow and k == "new_scenes": return [{**{x: "假的" + x for x in s["items"]["properties"]}, "after": "S001", "chapter": "C01", "title": "寫完之後才想加的場", "present": ["甲乙"], "depends_on": [], "length": "2000"}]
+        if grow and k == "rewrite": return [{"scene": "S001", "goal": "回訪認為這裡要改", "keep": ""}]
+        if grow and k == "remove_scenes": return ["S001"]
+        if grow and k == "decisions": return [{"claim": "結局改成開放式", "why": "x", "alternative": "y", "high_cost": True}]
+        if grow and k == "arc_updates": return [{"who": "甲乙", "change": "回訪改過的弧線", "steps": ["回訪新步驟"]}]
         if k == "restore": return [{"scene": "S001", "version": "v1", "keep": "新的對話" if "留著" in said else ""}] if "上一版" in said else []
         if k == "commands": return [c for w, c in (("先不要動", "全部暫停"), ("當作沒說過", "撤回 I0001"), ("每章寫完先給我看", "參與：逐章"), ("幫我核准", "核准 P01 A01 v1")) if w in said]
         if k == "renames": return [{"old": "甲乙", "new": "戊己"}] if "改名" in user.split("【作者要求")[-1] else []

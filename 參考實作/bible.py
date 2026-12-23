@@ -236,11 +236,16 @@ class Bible:
             if x["name"] in by: by[x["name"]].setdefault("加深", []).append({"章": ch, "場": todo[0], "內容": x["decision"], "因": x["why"]}); by[x["name"]]["undecided"] = x["left"].strip()
         st.setdefault("已加深章", []).append(ch); self.wy(P + "進度.yaml", st); self.wy(P + f"審核/設定加深-{ch}.yaml", v); self.save_bible(pid, st, b)
 
-    def edit_bible(self, pid, st, ups, arcs):
-        """作者要求的設定改動：整條重寫，並讓受影響的章在下次送審前重新維護。回傳給驗收員看的前後差異。"""
+    def edit_bible(self, pid, st, ups, arcs, keep=False):
+        """作者要求的設定改動：整條重寫，並讓受影響的章在下次送審前重新維護。回傳給驗收員看的前後差異。
+        keep：回訪後系統自己的調整。正文沒變，所以從正文記下的事實照留；body 留空是拿掉一條沒用到的計畫。"""
         b = self.y(self.bp(pid)); chg = []; ups = ups if b else []      # 還沒建立設定集時不必改，建立時會讀到作者規則
         for u in ups:
             old = next((e for e in b["條目"] if e["name"] == u["name"]), None); new = {**{k: u[k] for k in ENTRY}, "起": {"據": "計畫"}, "現況": []}
+            if keep and not u["body"].strip():
+                if old and old["起"]["據"] == "計畫" and not old["現況"]: b["條目"].remove(old); chg.append({"對象": f"設定集 {u['name']}（拿掉：計畫了但沒用到）", "原": self.entry_text({**old, "facts": []}, False), "新": ""})
+                continue
+            if keep and old: new = {**old, **{k: u[k] for k in ENTRY}}; chg.append({"對象": f"設定集 {u['name']}", "原": self.entry_text({**old, "facts": []}, False), "新": self.entry_text({**new, "facts": []}, False)}); b["條目"][b["條目"].index(old)] = new; continue
             chg.append({"對象": f"設定集 {u['name']}", "原": self.entry_text({**old, "facts": old["現況"]}, False) if old else "", "新": self.entry_text(new, False) + ("\n（由正文記下的事實已清空，下次維護時照新的正文重記，不是遺漏）" if old and old["現況"] else "")})
             if old:
                 b["條目"][b["條目"].index(old)] = new
@@ -251,6 +256,8 @@ class Bible:
         for u in arcs:
             a = next((a for a in plan.get("arcs", []) if a["who"] == u["who"]), None)
             chg.append({"對象": f"人物弧線 {u['who']}", "原": {"change": a["change"], "steps": a["steps"]} if a else "", "新": {"change": u["change"], "steps": u["steps"]}})
+            got = [r["步"] for r in a.get("到達", [])] if a and keep else []
+            if got: u = {**u, "steps": [s for s in a["steps"] if s in got] + [s for s in u["steps"] if s not in got]}      # 已經走到的步驟不能被改寫掉
             if a: a.update(change=u["change"], steps=u["steps"], 到達=[r for r in a.get("到達", []) if r["步"] in u["steps"]])
             elif plan: plan["arcs"].append(dict(u))
         if arcs and plan: self.wy(f"作品/{pid}/規劃/全書.yaml", plan)
