@@ -228,6 +228,8 @@ class Author:
                 t = self.unmerge(cur, b_ + "\n", a + "\n")
                 if t is None: clash.append(f); continue
                 self.wr(f, t); notes.append(f)
+        for f in ("作者/規則/全域.md", f"作者/規則/{pid}.md"):      # 附寫規則後中斷過的話，那一行不在那次提交裡，上面抽不掉
+            if (t := self.rd(f)) != (u := "".join(l for l in t.splitlines(True) if not l.rstrip().endswith(f"（{k}）"))): self.wr(f, u); f in notes or notes.append(f)
         st["待驗規則"] = [r for r in st.get("待驗規則", []) if r["指令"] != k]
         for s, qs in o.get("喜歡", {}).items():
             if s in st["場"]: st["場"][s]["作者句"] = [q for q in st["場"][s].get("作者句", []) if q not in qs]; st["場"][s]["作者喜歡"] = [q for q in st["場"][s].get("作者喜歡", []) if q != "".join(qs)]; notes.append(f"{self.spot(st, s)}那一段不再特別保留")
@@ -431,6 +433,7 @@ class Author:
             o.append(f"- 你讀到：{self.spot(st, meta['讀到']) if meta.get('讀到') in st['場'] else '還沒說。說一聲「讀到 第幾章」，之後就不會提到更後面的事'}")
             if doing: o.append(f"- 剛做完：{doing}")
             if s.get("提醒"): o.append(f"- 請看一下：{s['提醒']}")
+            if "對標" in st and not self.benchmarks(st): o.append("- 對照作品：找到的幾部程式都抓不到，所以還沒有拿受歡迎的作品來對照。你可以把喜歡的作品片段存成純文字檔放進 `共用/參考作品/原文/`，檔名以「作者提供-」開頭")
             if wait: o.append(f"- 停在這裡：{wait}")
             elif s["模式"] == "運作" and st["順序"]:
                 try: t = self.next(); o.append("- 接下來：" + ((self.NEXT.get(t[0], t[0]).format(self.spot(st, t[2]) if len(t) > 2 and t[2] in st["場"] else t[2] if len(t) > 2 else "")) if t[0] != "等待" else t[1]))

@@ -521,6 +521,13 @@ class T(unittest.TestCase):
         s.done(); w = s.ws(); import bible; st = s.st(); es = yaml.safe_load((s.w / "作品/P01/設定集.yaml").read_text())["條目"]; s.assertEqual(len(bible.KINDS), 17); s.assertEqual([k for k in bible.WORLD if not any(e["kind"] == k for e in es)], [])
         fill = [u for _, sy, u in s.packs() if "設定集還缺下面幾個面向" in u]; s.assertEqual(len(fill), 1); s.assertIn("【已有的條目】", fill[0]); tr = w.track("P01", st); s.assertIn("世界的各個面向", tr); s.assertIn("政治 1／", tr)
         e = next(e for e in es if e["kind"] == "政治" and not e["現況"]); s.assertNotIn(e["name"], tr.split("世界的各個面向")[0]); n = len(es); w.edit_bible("P01", st, [{**{k: e.get(k, "") for k in bible.ENTRY}, "body": ""}], [], keep=True); s.assertEqual(len(yaml.safe_load((s.w / "作品/P01/設定集.yaml").read_text())["條目"]), n)      # 世界面向砍不掉
+    def test_156_存稿時段落統一空一行_迭代留一份額度_編號不回收(s):
+        s.done(); w = s.ws(); st = s.st(); v = w.save_version("P01", st, "S001", "第一段\n　　第二段 \n\n\n第三段\n", "", "待檢"); s.assertEqual((s.w / f"作品/P01/正文/S001/v{v}.md").read_text(), "第一段\n\n　　第二段\n\n第三段\n")
+        import bible; b = {"條目": [{"現況": [{"號": "F003"}]}], "末號": 7}; s.assertEqual(w.fno(b), "F008"); s.assertEqual(w.fno({"條目": [{"現況": [{"號": "F003"}]}]}), "F004")
+        st = s.st(); w.cfg["月上限_USD"] = max(sum(w.ledger()), 0.01) / 0.95; s.assertIsNone(w.next_deep("P01", st)); w.cfg["月上限_USD"] = 10 ** 6; st["深化"] = [{"鏡頭": "重讀", "場": "S001", "目標": "改一句", "狀態": "未採用", "理由": "照做會變差"}]; s.assertIn("（未採用：照做會變差）", w.past(st, "重讀", ["S001"]))
+    def test_157_撤回時規則檔帶編號的行一律拿掉_內容沒變不另送審(s):
+        s.done(); s.run_("say", "以後所有作品都不要寫下雨"); s.tick(1); f = s.w / "作者/規則/全域.md"; f.write_text(f.read_text() + "- 中斷時留下的一行（I0001）\n- 作者自己加的\n"); s.run_("say", "撤回 I0001"); s.tick(1); r = f.read_text(); s.assertNotIn("（I0001）", r); s.assertIn("作者自己加的", r)
+        w = s.ws(); st = s.st(); a = st["篇"]["A01"]; n = a["送審版"]; s.assertTrue(n); w.do_package("P01", "A01"); s.assertEqual(s.st()["篇"]["A01"]["送審版"], n); s.assertFalse((s.w / f"作者/審閱/P01-A01-v{n+1}").exists())
     def test_125_改書名篇名和開場前的記憶(s):
         s.done(); s.run_("say", "書名和時空換一下，篇名也改，他記得的事也不對"); s.tick(1); st = s.st(); s.assertEqual(st["篇"]["A01"]["名"], "新篇名"); se = yaml.safe_load((s.w / "作品/P01/設定.yaml").read_text()); s.assertEqual(se["title"], "假的value欄位")
         o = yaml.safe_load((s.w / "作品/P01/角色/起點.yaml").read_text())["items"]; ks = [b["號"] for m in o for b in m["beliefs"]]; s.assertEqual(len(ks), len(set(ks))); s.assertTrue((s.w / "小說/假的value欄位.md").exists()); s.assertIn("新篇名", (s.w / "小說/假的value欄位.md").read_text())

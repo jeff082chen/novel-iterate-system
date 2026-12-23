@@ -24,7 +24,7 @@ DEEP_SCHEMA = {
 LENS = {"重讀": ("重讀編輯", "全書", "結構"), "評論": ("評論者", "篇", "觀感"), "考據": ("考據師", "場", "材料"),
         "對標": ("對標讀者", "章", "觀感"), "風格": ("風格校閱", "全書", "結構")}
 DEEP_CONFIG = {"連續空手幾次就收斂": 2, "同一單位最多巡幾次": 12, "累積幾項採用就出新版": 6, "幾次採用後檢查漂移": 4, "全書重讀間隔_採用數": 3, "重讀視窗_字": 120000, "回訪間隔_天": 7, "回訪新增場上限": 2, **READ_CONFIG,
-               "每場每輪考據題數": 2, "研究員單次上限_USD": 0.6, "對標作品數": 4, "找對標上限_USD": 2.0, "對標長度_字": 2500, "深化每日上限_USD": 0, "篇幅容許倍數": 1.3, "每場考據最多輪數": 3, "考據增幅上限": 0.08}
+               "每場每輪考據題數": 2, "研究員單次上限_USD": 0.6, "對標作品數": 4, "找對標上限_USD": 2.0, "對標長度_字": 2500, "深化每日上限_USD": 0, "迭代額度比例": 0.9, "篇幅容許倍數": 1.3, "每場考據最多輪數": 3, "考據增幅上限": 0.08}
 
 
 class Deep:
@@ -68,6 +68,7 @@ class Deep:
         if self.y("系統/狀態.yaml").get("深化", True) is False: return None          # 作者說暫停就全部停，包括送審前的第一輪
         cap = self.cfg["深化每日上限_USD"]
         if cap and not first and self.spent_today() >= cap: return None
+        if sum(self.ledger()) >= self.cfg["月上限_USD"] * self.cfg["迭代額度比例"]: return None      # 留一份給寫新稿、送審前的補記與作者的指示，不讓迭代把它們卡住
         many = self.cfg["平行數"]
         if st.get("待生長"): return ("生長", pid, st["待生長"]["號"])
         if any(x.get("深化") and "結果" not in x for x in st.get("待查", [])): return ("深化考據", pid)
@@ -98,7 +99,7 @@ class Deep:
     def marked(self, pid, st, ids): return "\n\n".join(f"〔{s}〕\n{self.text(pid, st, s)}" for s in ids)
 
     def past(self, st, lens, ids):
-        return "\n".join(f"- {x['場']}：{x['目標'][:120]}（{x['狀態']}{'；但讀者讀整篇時覺得這裡拖：「' + x['拖累'][:40] + '」' if x.get('拖累') else ''}）" for x in st.get("深化", []) if x["鏡頭"] == lens and x["場"] in ids)[-4000:]
+        return "\n".join(f"- {x['場']}：{x['目標'][:120]}（{x['狀態']}{'：' + x['理由'][:60] if x['狀態'] == '未採用' and x.get('理由') else ''}{'；但讀者讀整篇時覺得這裡拖：「' + x['拖累'][:40] + '」' if x.get('拖累') else ''}）" for x in st.get("深化", []) if x["鏡頭"] == lens and x["場"] in ids)[-4000:]
 
     def do_lens(self, pid, lens, unit):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); ids = self.units(pid, st, lens)[unit]; role, _, kind = LENS[lens]
@@ -288,7 +289,7 @@ class Deep:
     def do_findbench(self, pid):
         P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); m = self.y(P + "作品.yaml"); n = self.cfg["對標作品數"]
         kind = m.get("對標類型") or "、".join(m["類型"]) or "以繁體中文寫成的長篇小說"
-        v, _ = self.call("研究員", [("問題", f"找出 {n + 3} 部受讀者歡迎的小說，類型接近：{kind}。受歡迎要有依據（獎項、銷量、點閱或改編）。每部都要有任何人不必登入就能讀到正文段落的合法網址（作者或出版社公開的試閱、連載平台免費章節、公版全文），read_url 必須是你實際打開並確認看得到小說正文的那一頁，不是書籍介紹。\n可能的來源：連載平台的免費章節（鏡文學、KadoKado 角角者、POPO 原創等）、出版社官網或博客來商品頁的試閱與內容連載、媒體書摘（Openbook、鏡週刊、關鍵評論網等）、公版全文。盡量涵蓋不同寫法：至少一半是讀者多、節奏快的通俗或網路小說，其餘可以是獲獎作品。\n這一題例外，可以搜尋十二次、打開二十頁。")],
+        v, _ = self.call("研究員", [("問題", f"找出 {n + 3} 部受讀者歡迎的小說，類型接近：{kind}。受歡迎要有依據（獎項、銷量、點閱或改編）。每部都要有任何人不必登入就能讀到正文段落的合法網址（作者或出版社公開的試閱、連載平台免費章節、公版全文），read_url 必須是你實際打開並確認看得到小說正文的那一頁，不是書籍介紹。這幾部至少分散在三個不同的網站：有些網站你打得開，程式卻抓不到。\n可能的來源：連載平台的免費章節（鏡文學、KadoKado 角角者、POPO 原創等）、出版社官網或博客來商品頁的試閱與內容連載、媒體書摘（Openbook、鏡週刊、關鍵評論網等）、公版全文。盡量涵蓋不同寫法：至少一半是讀者多、節奏快的通俗或網路小說，其餘可以是獲獎作品。\n這一題例外，可以搜尋十二次、打開二十頁。")],
                          DEEP_SCHEMA["找對標"], "找對標", tools="WebSearch,WebFetch", cap=self.cfg["找對標上限_USD"]); ok = []
         for i, w in enumerate(v["works"], 1):
             t = self.fetch_text(w["read_url"]); w["取得字數"] = len(t); w["檔"] = f"{pid}-{i}.txt"

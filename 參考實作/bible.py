@@ -127,6 +127,11 @@ class Bible:
                 if e["kind"] in lack: out.setdefault(e["name"], {**e, "起": {"據": "計畫"}, "現況": []})
         dec(v["decisions"]); self.save_bible(pid, st, {"條目": list(out.values()), "維護": {}})
 
+    @staticmethod
+    def fno(b):
+        """事實編號全書連續，用過的不再用：被刪掉的那一筆可能還被別筆的「取代」指著。"""
+        b["末號"] = max([b.get("末號", 0)] + [int(r["號"][1:]) for e in b["條目"] for r in e["現況"] if r.get("號")]) + 1; return f"F{b['末號']:03d}"
+
     # ---------- 維護 ----------
     def old_arcs(self, pid):
         """舊格式的弧線只打勾，沒寫正文實際的樣子；不能當成已經發生，要重新對一次。"""
@@ -160,7 +165,7 @@ class Bible:
         good = lambda x: x["scene"] in ids and len(self.norm(x["quote"])) >= 3 and self.norm(x["quote"]) in self.norm(self.text(pid, st, x["scene"]))
         v, bad = self.quoted("設定員", [("作者規則", self.rules(pid)), self.bible(pid, st, ids[-1], own=True, full=True, ids=True), ("後面的章才出現的條目（這裡只列名稱，這一章提到就用同一個名稱）", "、".join(later)), self.arcs(pid, st), ("依據已經消失的內容", "\n".join(gone)), ("這一章的正文", self.marked(pid, st, ids)), ("這次要交的", ASK["維護"])],
                              BIBLE_SCHEMA["設定維護"], f"設定維護 {ch}", lambda v: [x for k in ("facts", "new_entries", "arcs") for x in v[k]], good)
-        src = lambda x: {"據": x["scene"], "版": st["場"][x["scene"]]["版"], "原句": x["quote"]}; top = max([int(r["號"][1:]) for e in b["條目"] for r in e["現況"]] or [0])
+        src = lambda x: {"據": x["scene"], "版": st["場"][x["scene"]]["版"], "原句": x["quote"]}
         for x in v["new_entries"]:
             if not good(x): drop.append(x); continue
             if x["name"] in by:
@@ -172,7 +177,7 @@ class Bible:
             if x["name"] not in by or not good(x): drop.append(x); continue
             e = by[x["name"]]
             if any(r["據"] == x["scene"] and self.norm(r["內容"]) == self.norm(x["fact"]) for r in e["現況"]): continue
-            top += 1; e["現況"].append({"號": f"F{top:03d}", **src(x), "內容": x["fact"], "說": x["said_by"].strip(), "取代": [n for y in x["replaces"] for n in re.findall(r"F\d{3,}", y)], "了結": bool(x["closed"] and e["kind"] in TRACK)})
+            e["現況"].append({"號": self.fno(b), **src(x), "內容": x["fact"], "說": x["said_by"].strip(), "取代": [n for y in x["replaces"] for n in re.findall(r"F\d{3,}", y)], "了結": bool(x["closed"] and e["kind"] in TRACK)})
         plan = self.y(P + "規劃/全書.yaml"); A = {a["who"]: a for a in plan.get("arcs", [])}
         for a in A.values(): a["到達"] = [r for r in a.get("到達", []) if self.alive(pid, st, r)]      # 原句還在就算數，不靠設定員每次重報
         for x in v["arcs"]:
@@ -219,12 +224,12 @@ class Bible:
             k = x["no"].strip()
             if k not in rows or k in seen: continue
             seen.add(k); t, set_, del_ = rows[k]; fixed.append({**x, "原": t}); (set_(x["fix"].strip()), who[k].update(known_by=x["known_by"]) if x["known_by"] and k in who else None) if x["fix"].strip() else del_()
-        ok, bad = [], []; top = max([int(r["號"][1:]) for e in b["條目"] for r in e["現況"] if r.get("號")] or [0]); by = {e["name"]: e for e in b["條目"]}
+        ok, bad = [], []; by = {e["name"]: e for e in b["條目"]}
         for x in v["missed"]:
             t = self.norm(self.text(pid, st, x["scene"])) if x["scene"] in ids else ""; q = self.norm(x["quote"])
             if len(q) < 3 or q not in t: bad.append(x); continue
             ok.append(x); led[x["scene"]].setdefault("entries", []).append({**{k: x[k] for k in ("kind", "who", "content", "known_by", "quote")}, "補": "對帳"})
-            if x["entry"] in by: top += 1; by[x["entry"]]["現況"].append({"號": f"F{top:03d}", "據": x["scene"], "版": st["場"][x["scene"]]["版"], "原句": x["quote"], "內容": x["content"], "說": x["who"][0] if x["kind"] == "說法" and x["who"] else "", "取代": [], "了結": False})
+            if x["entry"] in by: by[x["entry"]]["現況"].append({"號": self.fno(b), "據": x["scene"], "版": st["場"][x["scene"]]["版"], "原句": x["quote"], "內容": x["content"], "說": x["who"][0] if x["kind"] == "說法" and x["who"] else "", "取代": [], "了結": False})
         for s in ids:
             if led[s]: self.wy(P + f"帳本/{s}.yaml", led[s])
             if mind[s]: self.wy(P + f"角色/{s}.yaml", mind[s])

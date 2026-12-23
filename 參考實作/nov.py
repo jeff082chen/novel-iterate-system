@@ -801,6 +801,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         return m.group(1).strip() if m else ""
 
     def save_version(self, pid, st, sid, text, note, state, adopt=True, why=""):
+        text = re.sub(r"(?:[ \t]*\n)+", "\n\n", text.strip())      # 段落之間一律空一行：各個角色交回來的寫法不一，接成一份時會前後不一致
         sc = st["場"][sid]; sc["末版"] += 1; v = sc["末版"]; sc.setdefault("版史", []).append({"版": v, "時": stamp(), "因": why or "改稿", "採用": bool(adopt)})
         self.wr(f"作品/{pid}/正文/{sid}/v{v}.md", text + "\n"); self.wr(f"作品/{pid}/正文/{sid}/v{v}.旁註.md", note + "\n")
         if adopt: sc["版"] = v
@@ -953,8 +954,10 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         return "\n\n".join(out)
 
     def do_package(self, pid, aid):
-        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); a = st["篇"][aid]; a["送審版"] += 1; v = a["送審版"]; D = f"作者/審閱/{pid}-{aid}-v{v}/"
-        txt = f"# {a['名']}\n\n{self.part_text(pid, st, aid)}\n"; ids = [s for s in st["順序"] if st["場"][s]["篇"] == aid]
+        P = f"作品/{pid}/"; st = self.y(P + "進度.yaml"); a = st["篇"][aid]; txt = f"# {a['名']}\n\n{self.part_text(pid, st, aid)}\n"; ids = [s for s in st["順序"] if st["場"][s]["篇"] == aid]
+        if a["送審版"] and self.y(P + f"送審/{aid}-v{a['送審版']}.yaml").get("雜湊") == sha(txt):      # 改了又改回來、或退修後一項都沒採用：內容和上次送的一樣，不另出一版
+            a.update(狀態="待作者審閱" if a["狀態"] == "寫作中" else a["狀態"], 未送採用=0); self.wy(P + "進度.yaml", st); return self.log(f"{aid} 的內容和 v{a['送審版']} 相同，不另出新版")
+        a["送審版"] += 1; v = a["送審版"]; D = f"作者/審閱/{pid}-{aid}-v{v}/"
         self.wr(D + "正文.md", txt); vers = {s: st["場"][s]["版"] for s in ids}
         self.wy(P + f"送審/{aid}-v{v}.yaml", {"雜湊": sha(txt), "場景版本": vers, "時間": stamp()})
         prev = self.y(P + f"送審/{aid}-v{v-1}.yaml").get("場景版本", {}) if v > 1 else {}
