@@ -562,7 +562,7 @@ class WS(Author, Deep, Bible, People, Density, Revisit):
         for iid in self.open_instr(pid):
             ins = self.y(f"系統/指令/{iid}.yaml")
             if not ins["場"] and not self.p(f"作品/{pid}/審核/{iid}-設定變更.yaml").exists(): continue      # 只等試寫或新規則的，沒有東西可以驗收
-            if ins["狀態"] == "執行中" and all(st["場"][x]["狀態"] in ("完成", "待寫") for x in ins["場"] if x in st["場"]): return ("驗收", pid, iid)
+            if ins["狀態"] == "執行中" and all(st["場"][x]["狀態"] in ("完成", "待寫") for x in ins["場"] if x in st["場"]) and all(st["場"][x]["狀態"] == "完成" for x in ins.get("新場", []) if x in st["場"]): return ("驗收", pid, iid)      # 拆場：拆出來的場也寫好才驗收
         ahead = 0; blocked = None
         for aid, a in st["篇"].items():
             order = [x for x in st["順序"] if st["場"][x]["篇"] == aid]

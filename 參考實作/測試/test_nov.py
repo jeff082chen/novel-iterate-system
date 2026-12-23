@@ -540,7 +540,7 @@ class T(unittest.TestCase):
     def test_158_讀者卡住太多的已寫場_系統自己拆場_報告數字_可撤回(s):
         s.tick(200, FAKE_STUCK="1", FAKE_SPLIT="1"); st = s.st(); ins = [yaml.safe_load(f.read_text()) | {"號": f.stem} for f in sorted((s.w / "系統/指令").glob("I*.yaml"))]; mine = [x for x in ins if x.get("來源") == "讀者"]; s.assertTrue(mine)
         a = next(x for x in mine if x.get("新場")); new = a["新場"][0]; s.assertEqual(st["順序"][:2], ["S001", new]); s.assertEqual(s.ws().card("P01", new)["title"], "拆出來的場"); s.assertEqual(a["場"], ["S001"]); s.assertGreater(st["場"]["S001"]["版"], 1)
-        s.assertEqual(a["狀態"], "已完成"); r = (s.w / f"作者/回覆/{a['號']}.md").read_text(); s.assertIn("不是你的指示", r); s.assertIn("劇情不刪", r); s.assertIn("拆開以後，第一次讀的人每千字卡住", r); s.assertIn(f"撤回 {a['號']}", r)
+        s.assertEqual(a["狀態"], "已完成"); r = (s.w / f"作者/回覆/{a['號']}.md").read_text(); s.assertIn("不是你的指示", r); s.assertIn("劇情不刪", r); s.assertIn("拆開以後，第一次讀的人每千字卡住", r); s.assertNotIn("還沒寫到", r); s.assertEqual(set(a["拆後"]), {"S001", new}); s.assertIn(f"撤回 {a['號']}", r)
         s.assertTrue(all(x in st["拆過"] for x in ["S001", new])); s.assertEqual(len(mine), len(st["順序"]) - 1)      # 每一場最多自動拆一次，拆出來的場不再自動拆
         d = [d for d in st["決策"] if d.get("讀者")]; s.assertEqual(len(d), 1); s.assertIn("拆過一次", d[0]["claim"]); s.assertFalse(st.get("待拆"))
         s.run_("say", f"撤回 {a['號']}"); s.tick(3); s.assertNotIn(new, s.st()["順序"])
